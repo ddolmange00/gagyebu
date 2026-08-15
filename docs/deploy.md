@@ -41,7 +41,7 @@ Vercel 런타임에 꼭 필요한 것은 `DATABASE_URL`, `AUTH_SECRET`, `SITE_PA
 ## 1. Neon 프로젝트
 
 1. [Neon Console](https://console.neon.tech)에서 프로젝트 생성.
-2. 리전: Vercel 함수와 가깝게. `icn1`이면 보통 Tokyo (`aws-ap-northeast-1`), `sin1`이면 Singapore (`aws-ap-southeast-1`). Neon에 서울이 없으면 가장 가까운 Asia.
+2. 리전: **기본 페어링은 Neon `aws-ap-southeast-1` (Singapore) + Vercel `sin1`**. Neon Asia는 현재 Singapore와 Sydney(`aws-ap-southeast-2`)뿐이고 Tokyo/Seoul은 없다. `sin1`이 없으면 가장 가까운 Asia Function 리전을 고른다.
 3. **Connect** 모달:
    - Connection pooling **ON** → `DATABASE_URL` (호스트 `ep-…-pooler.…`).
    - Connection pooling **OFF** → `DATABASE_URL_UNPOOLED` (호스트에 `-pooler` 없음).
@@ -65,9 +65,9 @@ npm run db:migrate
 1. Git 저장소를 Vercel에 import. Framework Preset: Next.js. Build Command / Install은 기본값 (`next build`, `npm install`).
 2. **Settings → Environment Variables**에 위 4키. Production에 넣는다. Preview를 쓸 거면 Preview에도 같은 키(값은 Preview용 Neon 브랜치여도 됨).
 3. **Settings → Functions → Function Regions**:
-   - 가능하면 `icn1` (Seoul).
-   - 없으면 `sin1` (Singapore).
-   - 둘 다 없으면 가장 가까운 Asia.
+   - **기본: `sin1` (Singapore)** — Neon `aws-ap-southeast-1` 옆에 둔다. DB 왕복이 짧다.
+   - `icn1` (Seoul)은 브라우저 지연만 줄이려 할 때의 선택. Neon에 서울/도쿄가 없으므로 `icn1`↔Singapore가 기본 페어링보다 길다.
+   - `sin1`이 없으면 가장 가까운 Asia.
    - 새 프로젝트 기본값은 `iad1`(Washington, D.C.). 그대로 두지 말 것.
 4. Deploy. cron / `vercel.json` crons / Hobby Cron은 **추가하지 않는다** (KD11).
 
