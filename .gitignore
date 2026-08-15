@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+.env
+.env.local
+.env*.local
+*.tsbuildinfo
+
+# drizzle-kit generate snapshots; SQL is the migrate source of truth
+drizzle/meta/*_snapshot.json
