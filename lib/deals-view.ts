@@ -277,6 +277,7 @@ export async function queryDashboardWidgets(
     .where(
       and(
         eq(txns.category, "flip_sell"),
+        eq(txns.reviewStatus, "posted"),
         gte(txns.bookedAt, start),
         lt(txns.bookedAt, next),
         sql`${txns.amount} > 0`,
@@ -359,6 +360,7 @@ export type TxnFilters = {
   ym?: string;
   account?: string;
   category?: string;
+  review_status?: TxnRow["reviewStatus"];
 };
 
 export type TxnSums = {
@@ -407,6 +409,9 @@ export async function queryTxns(
       throw new Error("카테고리가 올바르지 않습니다.");
     }
     conds.push(eq(txns.category, filters.category as TxnRow["category"]));
+  }
+  if (filters.review_status) {
+    conds.push(eq(txns.reviewStatus, filters.review_status));
   }
 
   const rows = await conn

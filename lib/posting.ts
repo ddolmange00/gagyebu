@@ -5,7 +5,7 @@ import { getDb } from "./db/client";
 import * as schema from "./db/schema";
 import { deals, installments, monthBudgets, txns } from "./db/schema";
 import { assertWon, costBasis, splitInstallment, type KRW } from "./money";
-import { installmentBookedAt, isYm, todayKst } from "./ym";
+import { installmentBookedAt, todayKst } from "./ym";
 
 export type Account = "toss_check" | "cash" | "other_card" | "transfer";
 export type SourceChannel = "coupang" | "other";
@@ -62,6 +62,15 @@ export type PatchDealInput =
   | ({ action?: undefined } & AmountsPatch);
 
 export type TxnWriteCategory = "living" | "card_bill" | "adjust";
+export type AcceptImportCategory = TxnWriteCategory | "flip_buy";
+
+export type AcceptImportInput = {
+  category: AcceptImportCategory;
+  deal_id?: string;
+  title?: string;
+  ship_in_amount?: number;
+  source_channel?: SourceChannel;
+};
 
 export type TxnWriteInput = {
   booked_at: string;
@@ -113,6 +122,12 @@ const ACCOUNTS: readonly Account[] = ["toss_check", "cash", "other_card", "trans
 const SOURCE_CHANNELS: readonly SourceChannel[] = ["coupang", "other"];
 const SELL_CHANNELS: readonly SellChannel[] = ["daangn", "other"];
 const WRITE_CATEGORIES: readonly TxnWriteCategory[] = ["living", "card_bill", "adjust"];
+const ACCEPT_CATEGORIES: readonly AcceptImportCategory[] = [
+  "living",
+  "card_bill",
+  "adjust",
+  "flip_buy",
+];
 const FORBIDDEN_TXN_WRITE = [
   "flip_buy",
   "flip_sell",
@@ -151,6 +166,10 @@ export function isYm(v: unknown): v is string {
 
 export function isTxnWriteCategory(v: unknown): v is TxnWriteCategory {
   return typeof v === "string" && (WRITE_CATEGORIES as readonly string[]).includes(v);
+}
+
+export function isAcceptImportCategory(v: unknown): v is AcceptImportCategory {
+  return typeof v === "string" && (ACCEPT_CATEGORIES as readonly string[]).includes(v);
 }
 
 export function isUuid(v: unknown): v is string {
@@ -1155,6 +1174,255 @@ export async function deleteTxn(id: string, opts: PostingOpts = {}): Promise<voi
     const row = await requireTxn(tx, txnId);
     requireCashCategory(row.category, "삭제");
     await tx.delete(txns).where(eq(txns.id, txnId));
+  });
+}
+
+export function parseAcceptImportInput(raw: unknown): AcceptImportInput {
+  if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
+  if (!isAcceptImportCategory(raw.category)) {
+    throw new PostingError("카테고리가 올바르지 않습니다.", 400);
+  }
+  const dealRaw = raw.deal_id;
+  const deal_id =
+    dealRaw === undefined || dealRaw === null || dealRaw === ""
+      ? undefined
+      : String(dealRaw);
+  if (deal_id !== undefined && !isUuid(deal_id)) {
+    throw new PostingError("딜을 찾을 수 없습니다.", 404);
+  }
+  if (deal_id && raw.category !== "flip_buy") {
+    throw new PostingError("딜 연결은 매수(flip_buy)만 가능합니다.", 400);
+  }
+
+  const title =
+    raw.title === undefined || raw.title === null
+      ? undefined
+      : typeof raw.title === "string"
+        ? raw.title.trim() || undefined
+        : undefined;
+  const channelRaw = raw.source_channel;
+  const source_channel =
+    channelRaw === undefined || channelRaw === null || channelRaw === ""
+      ? undefined
+      : channelRaw;
+  if (source_channel !== undefined && !isSourceChannel(source_channel)) {
+    throw new PostingError("매수 채널이 올바르지 않습니다.", 400);
+  }
+
+  const shipRaw = raw.ship_in_amount;
+  const ship_in_amount =
+    shipRaw === undefined || shipRaw === null || shipRaw === ""
+      ? undefined
+      : parseOptionalNonnegWon(shipRaw, "배송비", 0);
+
+  return {
+    category: raw.category,
+    ...(deal_id ? { deal_id } : {}),
+    ...(title ? { title } : {}),
+    ...(ship_in_amount !== undefined ? { ship_in_amount } : {}),
+    ...(source_channel ? { source_channel } : {}),
+  };
+}
+
+function assertImportLinkable(row: TxnRow): void {
+  if (row.category !== "unclassified" && row.category !== "flip_buy") {
+    throw new PostingError("생활비·카드대금·조정 행은 매수로 연결할 수 없습니다.", 400);
+  }
+  if (row.amount >= 0) {
+    throw new PostingError("매수 임포트 금액은 음수여야 합니다.", 400);
+  }
+}
+
+async function postInboxCategory(
+  tx: LedgerDb,
+  txnId: string,
+  category: TxnWriteCategory,
+): Promise<TxnRow> {
+  const row = await requireTxn(tx, txnId);
+  if (row.reviewStatus !== "inbox" || row.category !== "unclassified") {
+    throw new PostingError("inbox 미분류 행만 승인할 수 있습니다.", 400);
+  }
+  if ((category === "living" || category === "card_bill") && row.amount >= 0) {
+    throw new PostingError("생활비·카드 대금은 음수여야 합니다.", 400);
+  }
+  const updated = await tx
+    .update(txns)
+    .set({ category, reviewStatus: "posted" })
+    .where(eq(txns.id, txnId))
+    .returning();
+  return updated[0]!;
+}
+
+async function linkImportToDealTx(
+  tx: LedgerDb,
+  txnId: string,
+  dealId: string,
+): Promise<{ txn: TxnRow; deal: DealRow }> {
+  const row = await requireTxn(tx, txnId);
+  assertImportLinkable(row);
+  if (row.dealId && row.dealId !== dealId) {
+    throw new PostingError("이미 다른 딜에 연결된 전표입니다.", 400);
+  }
+
+  const deal = await requireDeal(tx, dealId);
+  if (deal.status !== "purchased" && deal.status !== "listed") {
+    throw new PostingError("살아 있는 일시불 딜만 연결할 수 있습니다.", 400);
+  }
+  if (deal.paymentMethod === "installment") {
+    throw new PostingError("할부 딜에는 임포트를 연결할 수 없습니다.", 400);
+  }
+  const instRows = await tx
+    .select({ id: installments.id })
+    .from(installments)
+    .where(eq(installments.dealId, deal.id))
+    .limit(1);
+  if (instRows[0]) {
+    throw new PostingError("할부 딜에는 임포트를 연결할 수 없습니다.", 400);
+  }
+  if (!deal.buyTxnId) {
+    throw new PostingError("매수 전표가 없는 딜입니다.", 400);
+  }
+  if (deal.buyTxnId === row.id) {
+    throw new PostingError("이미 이 딜의 매수 전표입니다.", 400);
+  }
+
+  const oldBuy = await requireTxn(tx, deal.buyTxnId);
+  if (oldBuy.source === "csv" || oldBuy.source === "codef") {
+    throw new PostingError("이미 임포트 매수가 있는 딜입니다.", 400);
+  }
+  if (oldBuy.source !== "manual" || oldBuy.category !== "flip_buy") {
+    throw new PostingError("수동 매수 전표가 있는 딜만 연결할 수 있습니다.", 400);
+  }
+
+  const absAmount = Math.abs(row.amount);
+  if (absAmount < deal.shipInAmount) {
+    throw new PostingError("임포트 금액이 배송비보다 작습니다.", 400);
+  }
+  const newCost = absAmount - deal.shipInAmount;
+
+  await tx.update(deals).set({ buyTxnId: null }).where(eq(deals.id, deal.id));
+  await tx.delete(txns).where(eq(txns.id, oldBuy.id));
+
+  const posted = await tx
+    .update(txns)
+    .set({
+      category: "flip_buy",
+      reviewStatus: "posted",
+      dealId: deal.id,
+    })
+    .where(eq(txns.id, row.id))
+    .returning();
+
+  const updatedDeal = await tx
+    .update(deals)
+    .set({
+      buyTxnId: row.id,
+      costAmount: newCost,
+      purchasedAt: row.bookedAt,
+    })
+    .where(eq(deals.id, deal.id))
+    .returning();
+
+  return { txn: posted[0]!, deal: updatedDeal[0]! };
+}
+
+async function createDealFromImportTx(
+  tx: LedgerDb,
+  txnId: string,
+  input: { title?: string; ship_in_amount?: number; source_channel?: SourceChannel },
+): Promise<{ txn: TxnRow; deal: DealRow }> {
+  const row = await requireTxn(tx, txnId);
+  assertImportLinkable(row);
+  if (row.dealId) {
+    throw new PostingError("이미 딜에 연결된 전표입니다.", 400);
+  }
+  if (!isSourceChannel(input.source_channel)) {
+    throw new PostingError("매수 채널이 올바르지 않습니다.", 400);
+  }
+  const ship = assertWon(input.ship_in_amount ?? 0);
+  if (ship < 0) throw new PostingError("배송비는 0원 이상이어야 합니다.", 400);
+  const absAmount = Math.abs(row.amount);
+  if (absAmount < ship) {
+    throw new PostingError("임포트 금액이 배송비보다 작습니다.", 400);
+  }
+  const cost = absAmount - ship;
+  const title =
+    input.title?.trim() || row.memo?.trim() || `CSV ${row.bookedAt}`;
+  if (!isAccount(row.account)) {
+    throw new PostingError("결제 계정이 올바르지 않습니다.", 400);
+  }
+
+  const dealId = randomUUID();
+  await tx.insert(deals).values({
+    id: dealId,
+    title,
+    sourceChannel: input.source_channel,
+    status: "purchased",
+    purchasedAt: row.bookedAt,
+    costAmount: cost,
+    shipInAmount: ship,
+    extraCost: 0,
+    paymentMethod: row.account,
+  });
+
+  const posted = await tx
+    .update(txns)
+    .set({
+      category: "flip_buy",
+      reviewStatus: "posted",
+      dealId,
+    })
+    .where(eq(txns.id, row.id))
+    .returning();
+
+  const updatedDeal = await tx
+    .update(deals)
+    .set({ buyTxnId: row.id })
+    .where(eq(deals.id, dealId))
+    .returning();
+
+  return { txn: posted[0]!, deal: updatedDeal[0]! };
+}
+
+export async function linkImportToDeal(
+  txnId: string,
+  dealId: string,
+  opts: PostingOpts = {},
+): Promise<{ txn: TxnRow; deal: DealRow }> {
+  const id = requireTxnUuid(txnId);
+  const did = requireUuid(dealId);
+  const db = resolveDb(opts);
+  return db.transaction((tx) => linkImportToDealTx(tx, id, did));
+}
+
+export async function createDealFromImport(
+  txnId: string,
+  input: { title?: string; ship_in_amount?: number; source_channel?: SourceChannel },
+  opts: PostingOpts = {},
+): Promise<{ txn: TxnRow; deal: DealRow }> {
+  const id = requireTxnUuid(txnId);
+  const db = resolveDb(opts);
+  return db.transaction((tx) => createDealFromImportTx(tx, id, input));
+}
+
+export async function acceptImportRow(
+  txnId: string,
+  input: AcceptImportInput,
+  opts: PostingOpts = {},
+): Promise<{ txn: TxnRow; deal?: DealRow }> {
+  const id = requireTxnUuid(txnId);
+  if (input.deal_id && input.category !== "flip_buy") {
+    throw new PostingError("딜 연결은 매수(flip_buy)만 가능합니다.", 400);
+  }
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    if (input.category === "living" || input.category === "card_bill" || input.category === "adjust") {
+      return { txn: await postInboxCategory(tx, id, input.category) };
+    }
+    if (input.deal_id) {
+      return linkImportToDealTx(tx, id, input.deal_id);
+    }
+    return createDealFromImportTx(tx, id, input);
   });
 }
 
