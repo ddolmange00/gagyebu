@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { todayKst } from "@/lib/ym";
+import { PurchasePaymentFields } from "./payment-fields";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export default async function NewDealPage({
   searchParams: Promise<{ error?: string }>;
 }) {
   const { error } = await searchParams;
-  const { date } = todayKst();
+  const { date, ym } = todayKst();
 
   return (
     <main>
@@ -22,7 +23,6 @@ export default async function NewDealPage({
       {error ? <p className="err">{error}</p> : null}
 
       <form className="form-card" method="post" action="/api/deals">
-        <input type="hidden" name="payment_kind" value="lump_sum" />
         <label>
           제목
           <input name="title" type="text" required maxLength={200} />
@@ -50,14 +50,16 @@ export default async function NewDealPage({
             <input name="ship_in_amount" type="number" inputMode="numeric" min={0} step={1} defaultValue={0} />
           </label>
         </div>
+        <PurchasePaymentFields defaultYm={ym} />
         <div className="form-row">
           <label>
             추가 비용 (원)
             <input name="extra_cost" type="number" inputMode="numeric" min={0} step={1} defaultValue={0} />
           </label>
           <label>
-            결제 계정
-            <select name="account" defaultValue="toss_check">
+            추가 비용 계정 (선택)
+            <select name="extra_account" defaultValue="">
+              <option value="">결제 계정과 동일</option>
               <option value="toss_check">토스 체크</option>
               <option value="cash">현금</option>
               <option value="other_card">기타 카드</option>
@@ -65,16 +67,6 @@ export default async function NewDealPage({
             </select>
           </label>
         </div>
-        <label>
-          추가 비용 계정 (선택)
-          <select name="extra_account" defaultValue="">
-            <option value="">결제 계정과 동일</option>
-            <option value="toss_check">토스 체크</option>
-            <option value="cash">현금</option>
-            <option value="other_card">기타 카드</option>
-            <option value="transfer">이체</option>
-          </select>
-        </label>
         <label>
           메모
           <textarea name="notes" rows={3} />

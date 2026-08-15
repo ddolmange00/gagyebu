@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getDb } from "./db/client";
 import * as schema from "./db/schema";
 import { deals, installments, txns } from "./db/schema";
-import { assertWon, costBasis, type KRW } from "./money";
-import { todayKst } from "./ym";
+import { assertWon, costBasis, splitInstallment, type KRW } from "./money";
+import { installmentBookedAt, isYm, todayKst } from "./ym";
 
 export type Account = "toss_check" | "cash" | "other_card" | "transfer";
 export type SourceChannel = "coupang" | "other";
@@ -50,6 +50,7 @@ export type AmountsPatch = {
   extra_account?: Account;
   sell_price?: number;
   sell_fee?: number;
+  months?: number;
 };
 
 export type PatchDealInput =
@@ -161,6 +162,32 @@ function parseOptionalNonnegWon(raw: unknown, label: string, fallback = 0): KRW 
   return n;
 }
 
+function parseIntField(raw: unknown, label: string): number {
+  if (typeof raw === "number" && Number.isSafeInteger(raw)) return raw;
+  if (typeof raw === "string" && /^-?\d+$/.test(raw.trim())) return Number(raw.trim());
+  throw new PostingError(`${label}이(가) 올바르지 않습니다.`, 400);
+}
+
+type InstallmentPayment = Extract<PurchaseInput["payment"], { kind: "installment" }>;
+
+function assertInstallmentPayment(p: InstallmentPayment): InstallmentPayment {
+  if (!Number.isSafeInteger(p.months) || p.months < 2 || p.months > 36) {
+    throw new PostingError("할부 개월은 2–36이어야 합니다.", 400);
+  }
+  if (!Number.isSafeInteger(p.due_day) || p.due_day < 1 || p.due_day > 28) {
+    throw new PostingError("납입일은 1–28만 가능합니다.", 400);
+  }
+  const card_label = p.card_label.trim();
+  if (!card_label) throw new PostingError("카드 이름은 필수입니다.", 400);
+  if (!isYm(p.start_ym)) {
+    throw new PostingError("할부 시작 연월이 올바르지 않습니다.", 400);
+  }
+  if (!isAccount(p.account)) {
+    throw new PostingError("결제 계정이 올바르지 않습니다.", 400);
+  }
+  return { ...p, card_label };
+}
+
 export function parsePurchaseInput(raw: unknown): PurchaseInput {
   if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
   if (raw.status === "sourced") {
@@ -181,10 +208,7 @@ export function parsePurchaseInput(raw: unknown): PurchaseInput {
 
   const paymentRaw = isRecord(raw.payment) ? raw.payment : raw;
   const kind = paymentRaw.kind ?? raw.payment_kind ?? raw["payment.kind"] ?? "lump_sum";
-  if (kind === "installment") {
-    throw new PostingError("할부 매수는 아직 지원하지 않습니다.", 400);
-  }
-  if (kind !== "lump_sum") {
+  if (kind !== "lump_sum" && kind !== "installment") {
     throw new PostingError("결제 종류가 올바르지 않습니다.", 400);
   }
   const account = paymentRaw.account ?? raw.account ?? raw["payment.account"];
@@ -208,6 +232,18 @@ export function parsePurchaseInput(raw: unknown): PurchaseInput {
         ? raw.notes
         : undefined;
 
+  const payment: PurchaseInput["payment"] =
+    kind === "installment"
+      ? assertInstallmentPayment({
+          kind: "installment",
+          months: parseIntField(paymentRaw.months ?? raw.months, "할부 개월"),
+          card_label: String(paymentRaw.card_label ?? raw.card_label ?? ""),
+          start_ym: String(paymentRaw.start_ym ?? raw.start_ym ?? ""),
+          due_day: parseIntField(paymentRaw.due_day ?? raw.due_day, "납입일"),
+          account,
+        })
+      : { kind: "lump_sum", account };
+
   return {
     title,
     source_channel: raw.source_channel,
@@ -217,7 +253,7 @@ export function parsePurchaseInput(raw: unknown): PurchaseInput {
     extra_cost: parseOptionalNonnegWon(raw.extra_cost, "추가 비용", 0),
     extra_account,
     notes,
-    payment: { kind: "lump_sum", account },
+    payment,
   };
 }
 
@@ -289,6 +325,9 @@ export function parsePatchDealInput(raw: unknown): PatchDealInput {
   if (raw.sell_fee !== undefined && raw.sell_fee !== "") {
     patch.sell_fee = parseOptionalNonnegWon(raw.sell_fee, "판매 수수료", 0);
   }
+  if (raw.months !== undefined && raw.months !== "") {
+    patch.months = parseIntField(raw.months, "할부 개월");
+  }
   return patch;
 }
 
@@ -305,16 +344,26 @@ function rejectCancelled(deal: DealRow): void {
   }
 }
 
-function rejectInstallmentDeal(deal: DealRow): void {
-  if (deal.paymentMethod === "installment") {
-    throw new PostingError("할부 매수는 아직 지원하지 않습니다.", 400);
-  }
-}
-
-function extraAccountOf(deal: DealRow, override?: Account): Account {
+async function extraAccountOf(
+  tx: LedgerDb,
+  deal: DealRow,
+  override?: Account,
+): Promise<Account> {
   if (override) return override;
   if (isAccount(deal.paymentMethod)) return deal.paymentMethod;
+  if (deal.paymentMethod === "installment") {
+    const rows = await tx
+      .select({ account: txns.account })
+      .from(txns)
+      .where(and(eq(txns.dealId, deal.id), eq(txns.category, "installment")))
+      .limit(1);
+    if (rows[0] && isAccount(rows[0].account)) return rows[0].account;
+  }
   return "cash";
+}
+
+function remainingFromBooked(bookedAts: string[], today: string): number {
+  return bookedAts.filter((d) => d > today).length;
 }
 
 async function syncExtra(
@@ -359,7 +408,7 @@ async function syncExtra(
     id: extraId,
     bookedAt,
     amount,
-    account: extraAccountOf(deal, opts.account),
+    account: await extraAccountOf(tx, deal, opts.account),
     category: "flip_extra",
     dealId: deal.id,
     source: "manual",
@@ -377,10 +426,8 @@ export async function purchaseDeal(
   opts: PostingOpts = {},
 ): Promise<DealRow> {
   const today = todayKst(opts.now);
-  void today;
-  if (input.payment.kind === "installment") {
-    throw new PostingError("할부 매수는 아직 지원하지 않습니다.", 400);
-  }
+  const installment =
+    input.payment.kind === "installment" ? assertInstallmentPayment(input.payment) : null;
 
   const cost = assertWon(input.cost_amount);
   const ship = assertWon(input.ship_in_amount);
@@ -398,32 +445,72 @@ export async function purchaseDeal(
   const db = resolveDb(opts);
   return db.transaction(async (tx) => {
     const dealId = randomUUID();
-    const buyId = randomUUID();
     const extraId = extra > 0 ? randomUUID() : null;
+    const title = input.title.trim();
 
     await tx.insert(deals).values({
       id: dealId,
-      title: input.title.trim(),
+      title,
       sourceChannel: input.source_channel,
       status: "purchased",
       purchasedAt: input.purchased_at,
       costAmount: cost,
       shipInAmount: ship,
       extraCost: extra,
-      paymentMethod: input.payment.account,
+      paymentMethod: installment ? "installment" : input.payment.account,
       notes: input.notes ?? null,
     });
 
-    await tx.insert(txns).values({
-      id: buyId,
-      bookedAt: input.purchased_at,
-      amount: -(cost + ship),
-      account: input.payment.account,
-      category: "flip_buy",
-      dealId,
-      source: "manual",
-      reviewStatus: "posted",
-    });
+    let buyId: string | null = null;
+    if (installment) {
+      const principal = cost + ship;
+      const splits = splitInstallment(principal, installment.months);
+      if (splits.some((n) => n <= 0)) {
+        throw new PostingError("할부 월액은 0원일 수 없습니다.", 400);
+      }
+      const instId = randomUUID();
+      const bookedAts = splits.map((_, i) =>
+        installmentBookedAt(installment.start_ym, installment.due_day, i),
+      );
+      await tx.insert(installments).values({
+        id: instId,
+        dealId,
+        label: title,
+        principal,
+        months: installment.months,
+        startYm: installment.start_ym,
+        dueDay: installment.due_day,
+        monthlyAmount: splits[0]!,
+        lastAmount: splits[splits.length - 1]!,
+        remainingMonths: remainingFromBooked(bookedAts, today.date),
+        cardLabel: installment.card_label,
+      });
+      await tx.insert(txns).values(
+        splits.map((amt, i) => ({
+          id: randomUUID(),
+          bookedAt: bookedAts[i]!,
+          amount: -amt,
+          account: installment.account,
+          category: "installment" as const,
+          dealId,
+          installmentId: instId,
+          source: "manual" as const,
+          reviewStatus: "posted" as const,
+        })),
+      );
+    } else {
+      buyId = randomUUID();
+      await tx.insert(txns).values({
+        id: buyId,
+        bookedAt: input.purchased_at,
+        amount: -(cost + ship),
+        account: input.payment.account,
+        category: "flip_buy",
+        dealId,
+        source: "manual",
+        reviewStatus: "posted",
+      });
+    }
 
     if (extraId && extra > 0) {
       await tx.insert(txns).values({
@@ -655,13 +742,11 @@ export async function updateDealAmounts(
   opts: PostingOpts = {},
 ): Promise<DealRow> {
   const today = todayKst(opts.now);
-  void today;
   const id = requireUuid(dealId);
   const db = resolveDb(opts);
   return db.transaction(async (tx) => {
     const deal = await requireDeal(tx, id);
     rejectCancelled(deal);
-    rejectInstallmentDeal(deal);
 
     const cost = patch.cost_amount !== undefined ? assertWon(patch.cost_amount) : deal.costAmount;
     const ship =
@@ -678,15 +763,64 @@ export async function updateDealAmounts(
       throw new PostingError("매수 금액(원가+배송)은 0원일 수 없습니다.", 400);
     }
 
-    if (!deal.buyTxnId) {
-      throw new PostingError("매수 전표가 없어 금액을 수정할 수 없습니다.", 400);
+    const instRows = await tx
+      .select()
+      .from(installments)
+      .where(eq(installments.dealId, id))
+      .limit(1);
+    const inst = instRows[0];
+
+    if (patch.months !== undefined) {
+      if (!inst || patch.months !== inst.months) {
+        throw new PostingError("할부 개월은 바꿀 수 없습니다.", 400);
+      }
     }
 
-    // Same buy txn id — never INSERT a new flip_buy.
-    await tx
-      .update(txns)
-      .set({ amount: -(cost + ship) })
-      .where(eq(txns.id, deal.buyTxnId));
+    if (deal.paymentMethod === "installment") {
+      if (!inst) throw new PostingError("할부 스케줄이 없습니다.", 400);
+      const principal = cost + ship;
+      const splits = splitInstallment(principal, inst.months);
+      if (splits.some((n) => n <= 0)) {
+        throw new PostingError("할부 월액은 0원일 수 없습니다.", 400);
+      }
+      const monthly = await tx
+        .select()
+        .from(txns)
+        .where(and(eq(txns.installmentId, inst.id), eq(txns.category, "installment")))
+        .orderBy(asc(txns.bookedAt));
+      if (monthly.length !== inst.months) {
+        throw new PostingError("할부 전표 수가 개월과 맞지 않습니다.", 400);
+      }
+      for (let i = 0; i < monthly.length; i++) {
+        await tx
+          .update(txns)
+          .set({ amount: -splits[i]! })
+          .where(eq(txns.id, monthly[i]!.id));
+      }
+      const nextLabel = patch.title !== undefined ? patch.title : inst.label;
+      await tx
+        .update(installments)
+        .set({
+          principal,
+          monthlyAmount: splits[0]!,
+          lastAmount: splits[splits.length - 1]!,
+          remainingMonths: remainingFromBooked(
+            monthly.map((t) => t.bookedAt),
+            today.date,
+          ),
+          label: nextLabel,
+        })
+        .where(eq(installments.id, inst.id));
+    } else {
+      if (!deal.buyTxnId) {
+        throw new PostingError("매수 전표가 없어 금액을 수정할 수 없습니다.", 400);
+      }
+      // Same buy txn id — never INSERT a new flip_buy.
+      await tx
+        .update(txns)
+        .set({ amount: -(cost + ship) })
+        .where(eq(txns.id, deal.buyTxnId));
+    }
 
     if (deal.status === "sold") {
       const net = sellPrice - sellFee;
