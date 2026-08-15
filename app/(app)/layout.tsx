@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SESSION_COOKIE, verifySessionCookie } from "@/lib/auth";
 
@@ -11,7 +12,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="app-shell">
       <header className="app-header">
-        <h1>리세일 P&L</h1>
+        <div className="brand-row">
+          <h1>리세일 P&L</h1>
+          <nav className="app-nav">
+            <Link href="/">대시보드</Link>
+            <Link href="/deals">딜</Link>
+          </nav>
+        </div>
         <form action="/api/auth/logout" method="post">
           <button className="ghost-btn" type="submit">
             로그아웃

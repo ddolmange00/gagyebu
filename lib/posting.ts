@@ -1,0 +1,753 @@
+import { randomUUID } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { getDb } from "./db/client";
+import * as schema from "./db/schema";
+import { deals, installments, txns } from "./db/schema";
+import { assertWon, costBasis, type KRW } from "./money";
+import { todayKst } from "./ym";
+
+export type Account = "toss_check" | "cash" | "other_card" | "transfer";
+export type SourceChannel = "coupang" | "other";
+export type SellChannel = "daangn" | "other";
+export type DealStatus = (typeof schema.dealStatus.enumValues)[number];
+
+export type PurchaseInput = {
+  title: string;
+  source_channel: SourceChannel;
+  purchased_at: string;
+  cost_amount: number;
+  ship_in_amount: number;
+  extra_cost?: number;
+  extra_account?: Account;
+  notes?: string;
+  payment:
+    | { kind: "lump_sum"; account: Account }
+    | {
+        kind: "installment";
+        months: number;
+        card_label: string;
+        start_ym: string;
+        due_day: number;
+        account: Account;
+      };
+};
+
+export type SellInput = {
+  sold_at: string;
+  sell_price: number;
+  sell_fee: number;
+  sell_channel: SellChannel;
+  account: Account;
+};
+
+export type AmountsPatch = {
+  title?: string;
+  notes?: string | null;
+  cost_amount?: number;
+  ship_in_amount?: number;
+  extra_cost?: number;
+  extra_account?: Account;
+  sell_price?: number;
+  sell_fee?: number;
+};
+
+export type PatchDealInput =
+  | { action: "list" }
+  | { action: "unlist" }
+  | ({ action: "sell" } & SellInput)
+  | { action: "lose"; lost_at: string }
+  | { action: "cancel" }
+  | ({ action?: undefined } & AmountsPatch);
+
+export type DealRow = typeof deals.$inferSelect;
+export type TxnRow = typeof txns.$inferSelect;
+
+// Query-result HKT differs between postgres-js and PGlite; both expose the same builders.
+export type LedgerDb = PgDatabase<PgQueryResultHKT, typeof schema>;
+
+export type PostingOpts = {
+  db?: LedgerDb;
+  now?: Date;
+};
+
+export class PostingError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "PostingError";
+    this.status = status;
+  }
+}
+
+const ACCOUNTS: readonly Account[] = ["toss_check", "cash", "other_card", "transfer"];
+const SOURCE_CHANNELS: readonly SourceChannel[] = ["coupang", "other"];
+const SELL_CHANNELS: readonly SellChannel[] = ["daangn", "other"];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isAccount(v: unknown): v is Account {
+  return typeof v === "string" && (ACCOUNTS as readonly string[]).includes(v);
+}
+
+export function isSourceChannel(v: unknown): v is SourceChannel {
+  return typeof v === "string" && (SOURCE_CHANNELS as readonly string[]).includes(v);
+}
+
+export function isSellChannel(v: unknown): v is SellChannel {
+  return typeof v === "string" && (SELL_CHANNELS as readonly string[]).includes(v);
+}
+
+export function isYmd(v: unknown): v is string {
+  if (typeof v !== "string" || !DATE_RE.test(v)) return false;
+  const [y, m, d] = v.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function isUuid(v: unknown): v is string {
+  return typeof v === "string" && UUID_RE.test(v);
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function resolveDb(opts?: PostingOpts): LedgerDb {
+  return (opts?.db ?? getDb()) as LedgerDb;
+}
+
+function requireUuid(id: string): string {
+  if (!isUuid(id)) throw new PostingError("딜을 찾을 수 없습니다.", 404);
+  return id;
+}
+
+function parseWon(raw: unknown, label: string): KRW {
+  if (typeof raw === "number") {
+    try {
+      return assertWon(raw);
+    } catch {
+      throw new PostingError(`${label}은(는) 정수 원이어야 합니다.`, 400);
+    }
+  }
+  if (typeof raw === "string") {
+    const t = raw.replace(/,/g, "").trim();
+    if (t === "") throw new PostingError(`${label}은(는) 필수입니다.`, 400);
+    if (!/^-?\d+$/.test(t)) throw new PostingError(`${label}은(는) 정수 원이어야 합니다.`, 400);
+    try {
+      return assertWon(Number(t));
+    } catch {
+      throw new PostingError(`${label}은(는) 정수 원이어야 합니다.`, 400);
+    }
+  }
+  throw new PostingError(`${label}은(는) 필수입니다.`, 400);
+}
+
+function parseOptionalWon(raw: unknown, label: string, fallback = 0): KRW {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  return parseWon(raw, label);
+}
+
+function parseNonnegWon(raw: unknown, label: string): KRW {
+  const n = parseWon(raw, label);
+  if (n < 0) throw new PostingError(`${label}은(는) 0원 이상이어야 합니다.`, 400);
+  return n;
+}
+
+function parseOptionalNonnegWon(raw: unknown, label: string, fallback = 0): KRW {
+  const n = parseOptionalWon(raw, label, fallback);
+  if (n < 0) throw new PostingError(`${label}은(는) 0원 이상이어야 합니다.`, 400);
+  return n;
+}
+
+export function parsePurchaseInput(raw: unknown): PurchaseInput {
+  if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
+  if (raw.status === "sourced") {
+    throw new PostingError("sourced 상태는 만들 수 없습니다.", 400);
+  }
+  if (raw.status != null && raw.status !== "purchased") {
+    throw new PostingError("딜은 purchased로만 등록됩니다.", 400);
+  }
+
+  const title = typeof raw.title === "string" ? raw.title.trim() : "";
+  if (!title) throw new PostingError("제목은 필수입니다.", 400);
+  if (!isSourceChannel(raw.source_channel)) {
+    throw new PostingError("매수 채널이 올바르지 않습니다.", 400);
+  }
+  if (!isYmd(raw.purchased_at)) {
+    throw new PostingError("매수일이 올바르지 않습니다.", 400);
+  }
+
+  const paymentRaw = isRecord(raw.payment) ? raw.payment : raw;
+  const kind = paymentRaw.kind ?? raw.payment_kind ?? raw["payment.kind"] ?? "lump_sum";
+  if (kind === "installment") {
+    throw new PostingError("할부 매수는 아직 지원하지 않습니다.", 400);
+  }
+  if (kind !== "lump_sum") {
+    throw new PostingError("결제 종류가 올바르지 않습니다.", 400);
+  }
+  const account = paymentRaw.account ?? raw.account ?? raw["payment.account"];
+  if (!isAccount(account)) {
+    throw new PostingError("결제 계정이 올바르지 않습니다.", 400);
+  }
+
+  const extraAccountRaw = raw.extra_account;
+  const extra_account =
+    extraAccountRaw === undefined || extraAccountRaw === ""
+      ? undefined
+      : extraAccountRaw;
+  if (extra_account !== undefined && !isAccount(extra_account)) {
+    throw new PostingError("추가 비용 계정이 올바르지 않습니다.", 400);
+  }
+
+  const notes =
+    raw.notes === undefined || raw.notes === null
+      ? undefined
+      : typeof raw.notes === "string"
+        ? raw.notes
+        : undefined;
+
+  return {
+    title,
+    source_channel: raw.source_channel,
+    purchased_at: raw.purchased_at,
+    cost_amount: parseNonnegWon(raw.cost_amount, "원가"),
+    ship_in_amount: parseOptionalNonnegWon(raw.ship_in_amount, "배송비", 0),
+    extra_cost: parseOptionalNonnegWon(raw.extra_cost, "추가 비용", 0),
+    extra_account,
+    notes,
+    payment: { kind: "lump_sum", account },
+  };
+}
+
+export function parseSellInput(raw: unknown): SellInput {
+  if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
+  const sold_at = raw.sold_at;
+  if (!isYmd(sold_at)) throw new PostingError("매도일이 올바르지 않습니다.", 400);
+  if (!isSellChannel(raw.sell_channel)) {
+    throw new PostingError("매도 채널이 올바르지 않습니다.", 400);
+  }
+  if (!isAccount(raw.account)) {
+    throw new PostingError("입금 계정이 올바르지 않습니다.", 400);
+  }
+  return {
+    sold_at,
+    sell_price: parseNonnegWon(raw.sell_price, "매도가"),
+    sell_fee: parseOptionalNonnegWon(raw.sell_fee, "판매 수수료", 0),
+    sell_channel: raw.sell_channel,
+    account: raw.account,
+  };
+}
+
+export function parsePatchDealInput(raw: unknown): PatchDealInput {
+  if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
+  const action = raw.action;
+  if (action === "list" || action === "unlist" || action === "cancel") {
+    return { action };
+  }
+  if (action === "sell") {
+    return { action: "sell", ...parseSellInput(raw) };
+  }
+  if (action === "lose") {
+    const lost_at = raw.lost_at ?? raw.sold_at;
+    if (!isYmd(lost_at)) throw new PostingError("손실일이 올바르지 않습니다.", 400);
+    return { action: "lose", lost_at };
+  }
+  if (action != null && action !== "") {
+    throw new PostingError("알 수 없는 동작입니다.", 400);
+  }
+
+  const patch: AmountsPatch = {};
+  if (raw.title !== undefined) {
+    if (typeof raw.title !== "string" || !raw.title.trim()) {
+      throw new PostingError("제목은 필수입니다.", 400);
+    }
+    patch.title = raw.title.trim();
+  }
+  if (raw.notes !== undefined) {
+    patch.notes = raw.notes === null || raw.notes === "" ? null : String(raw.notes);
+  }
+  if (raw.cost_amount !== undefined && raw.cost_amount !== "") {
+    patch.cost_amount = parseNonnegWon(raw.cost_amount, "원가");
+  }
+  if (raw.ship_in_amount !== undefined && raw.ship_in_amount !== "") {
+    patch.ship_in_amount = parseOptionalNonnegWon(raw.ship_in_amount, "배송비", 0);
+  }
+  if (raw.extra_cost !== undefined && raw.extra_cost !== "") {
+    patch.extra_cost = parseOptionalNonnegWon(raw.extra_cost, "추가 비용", 0);
+  }
+  if (raw.extra_account !== undefined && raw.extra_account !== "") {
+    if (!isAccount(raw.extra_account)) {
+      throw new PostingError("추가 비용 계정이 올바르지 않습니다.", 400);
+    }
+    patch.extra_account = raw.extra_account;
+  }
+  if (raw.sell_price !== undefined && raw.sell_price !== "") {
+    patch.sell_price = parseNonnegWon(raw.sell_price, "매도가");
+  }
+  if (raw.sell_fee !== undefined && raw.sell_fee !== "") {
+    patch.sell_fee = parseOptionalNonnegWon(raw.sell_fee, "판매 수수료", 0);
+  }
+  return patch;
+}
+
+async function requireDeal(tx: LedgerDb, id: string): Promise<DealRow> {
+  const rows = await tx.select().from(deals).where(eq(deals.id, id)).limit(1);
+  const deal = rows[0];
+  if (!deal) throw new PostingError("딜을 찾을 수 없습니다.", 404);
+  return deal;
+}
+
+function rejectCancelled(deal: DealRow): void {
+  if (deal.status === "cancelled") {
+    throw new PostingError("이미 취소된 딜입니다.", 400);
+  }
+}
+
+function rejectInstallmentDeal(deal: DealRow): void {
+  if (deal.paymentMethod === "installment") {
+    throw new PostingError("할부 매수는 아직 지원하지 않습니다.", 400);
+  }
+}
+
+function extraAccountOf(deal: DealRow, override?: Account): Account {
+  if (override) return override;
+  if (isAccount(deal.paymentMethod)) return deal.paymentMethod;
+  return "cash";
+}
+
+async function syncExtra(
+  tx: LedgerDb,
+  deal: DealRow,
+  extraCost: KRW,
+  opts: { account?: Account; booked_at?: string } = {},
+): Promise<string | null> {
+  if (extraCost === 0) {
+    if (deal.extraTxnId) {
+      const extraId = deal.extraTxnId;
+      await tx
+        .update(deals)
+        .set({ extraTxnId: null, extraCost: 0 })
+        .where(eq(deals.id, deal.id));
+      await tx.delete(txns).where(eq(txns.id, extraId));
+    } else if (deal.extraCost !== 0) {
+      await tx.update(deals).set({ extraCost: 0 }).where(eq(deals.id, deal.id));
+    }
+    return null;
+  }
+
+  const amount = -extraCost;
+  if (deal.extraTxnId) {
+    const bookedAt = opts.booked_at;
+    await tx
+      .update(txns)
+      .set({
+        amount,
+        ...(opts.account ? { account: opts.account } : {}),
+        ...(bookedAt ? { bookedAt } : {}),
+      })
+      .where(eq(txns.id, deal.extraTxnId));
+    await tx.update(deals).set({ extraCost }).where(eq(deals.id, deal.id));
+    return deal.extraTxnId;
+  }
+
+  const extraId = randomUUID();
+  const bookedAt = opts.booked_at ?? deal.purchasedAt;
+  if (!bookedAt) throw new PostingError("매수일이 없습니다.", 400);
+  await tx.insert(txns).values({
+    id: extraId,
+    bookedAt,
+    amount,
+    account: extraAccountOf(deal, opts.account),
+    category: "flip_extra",
+    dealId: deal.id,
+    source: "manual",
+    reviewStatus: "posted",
+  });
+  await tx
+    .update(deals)
+    .set({ extraTxnId: extraId, extraCost })
+    .where(eq(deals.id, deal.id));
+  return extraId;
+}
+
+export async function purchaseDeal(
+  input: PurchaseInput,
+  opts: PostingOpts = {},
+): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  if (input.payment.kind === "installment") {
+    throw new PostingError("할부 매수는 아직 지원하지 않습니다.", 400);
+  }
+
+  const cost = assertWon(input.cost_amount);
+  const ship = assertWon(input.ship_in_amount);
+  const extra = assertWon(input.extra_cost ?? 0);
+  if (cost < 0 || ship < 0 || extra < 0) {
+    throw new PostingError("금액은 0원 이상이어야 합니다.", 400);
+  }
+  if (cost + ship <= 0) {
+    throw new PostingError("매수 금액(원가+배송)은 0원일 수 없습니다.", 400);
+  }
+  if (!isYmd(input.purchased_at)) {
+    throw new PostingError("매수일이 올바르지 않습니다.", 400);
+  }
+
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const dealId = randomUUID();
+    const buyId = randomUUID();
+    const extraId = extra > 0 ? randomUUID() : null;
+
+    await tx.insert(deals).values({
+      id: dealId,
+      title: input.title.trim(),
+      sourceChannel: input.source_channel,
+      status: "purchased",
+      purchasedAt: input.purchased_at,
+      costAmount: cost,
+      shipInAmount: ship,
+      extraCost: extra,
+      paymentMethod: input.payment.account,
+      notes: input.notes ?? null,
+    });
+
+    await tx.insert(txns).values({
+      id: buyId,
+      bookedAt: input.purchased_at,
+      amount: -(cost + ship),
+      account: input.payment.account,
+      category: "flip_buy",
+      dealId,
+      source: "manual",
+      reviewStatus: "posted",
+    });
+
+    if (extraId && extra > 0) {
+      await tx.insert(txns).values({
+        id: extraId,
+        bookedAt: input.purchased_at,
+        amount: -extra,
+        account: input.extra_account ?? input.payment.account,
+        category: "flip_extra",
+        dealId,
+        source: "manual",
+        reviewStatus: "posted",
+      });
+    }
+
+    const updated = await tx
+      .update(deals)
+      .set({ buyTxnId: buyId, extraTxnId: extraId })
+      .where(eq(deals.id, dealId))
+      .returning();
+    return updated[0]!;
+  });
+}
+
+export async function markListed(dealId: string, opts: PostingOpts = {}): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const id = requireUuid(dealId);
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const deal = await requireDeal(tx, id);
+    rejectCancelled(deal);
+    if (deal.status !== "purchased") {
+      throw new PostingError("보유 중인 딜만 판매 등록할 수 있습니다.", 400);
+    }
+    const updated = await tx
+      .update(deals)
+      .set({ status: "listed" })
+      .where(eq(deals.id, id))
+      .returning();
+    return updated[0]!;
+  });
+}
+
+export async function unlistDeal(dealId: string, opts: PostingOpts = {}): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const id = requireUuid(dealId);
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const deal = await requireDeal(tx, id);
+    rejectCancelled(deal);
+    if (deal.status !== "listed") {
+      throw new PostingError("판매 중인 딜만 내릴 수 있습니다.", 400);
+    }
+    const updated = await tx
+      .update(deals)
+      .set({ status: "purchased" })
+      .where(eq(deals.id, id))
+      .returning();
+    return updated[0]!;
+  });
+}
+
+export async function markSold(
+  dealId: string,
+  input: SellInput,
+  opts: PostingOpts = {},
+): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const id = requireUuid(dealId);
+  const sellPrice = assertWon(input.sell_price);
+  const sellFee = assertWon(input.sell_fee);
+  if (sellPrice < 0 || sellFee < 0) {
+    throw new PostingError("금액은 0원 이상이어야 합니다.", 400);
+  }
+  const net = sellPrice - sellFee;
+  if (net <= 0) {
+    throw new PostingError("판매 순입금은 0원일 수 없습니다.", 400);
+  }
+  if (!isYmd(input.sold_at)) {
+    throw new PostingError("매도일이 올바르지 않습니다.", 400);
+  }
+
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const deal = await requireDeal(tx, id);
+    rejectCancelled(deal);
+    if (deal.status !== "purchased" && deal.status !== "listed") {
+      throw new PostingError("판매할 수 없는 상태입니다.", 400);
+    }
+    if (deal.sellTxnId) {
+      throw new PostingError("이미 매도 전표가 있습니다.", 400);
+    }
+
+    const sellId = randomUUID();
+    await tx.insert(txns).values({
+      id: sellId,
+      bookedAt: input.sold_at,
+      amount: net,
+      account: input.account,
+      category: "flip_sell",
+      dealId: id,
+      source: "manual",
+      reviewStatus: "posted",
+    });
+
+    const updated = await tx
+      .update(deals)
+      .set({
+        status: "sold",
+        soldAt: input.sold_at,
+        sellPrice,
+        sellFee,
+        sellChannel: input.sell_channel,
+        sellTxnId: sellId,
+      })
+      .where(eq(deals.id, id))
+      .returning();
+    return updated[0]!;
+  });
+}
+
+export async function markLost(
+  dealId: string,
+  input: { lost_at: string },
+  opts: PostingOpts = {},
+): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const id = requireUuid(dealId);
+  if (!isYmd(input.lost_at)) {
+    throw new PostingError("손실일이 올바르지 않습니다.", 400);
+  }
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const deal = await requireDeal(tx, id);
+    rejectCancelled(deal);
+    if (deal.status !== "purchased" && deal.status !== "listed") {
+      throw new PostingError("손실 처리할 수 없는 상태입니다.", 400);
+    }
+    const updated = await tx
+      .update(deals)
+      .set({
+        status: "lost",
+        soldAt: input.lost_at,
+        sellPrice: 0,
+        sellFee: 0,
+      })
+      .where(eq(deals.id, id))
+      .returning();
+    return updated[0]!;
+  });
+}
+
+export async function cancelDeal(dealId: string, opts: PostingOpts = {}): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const id = requireUuid(dealId);
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const deal = await requireDeal(tx, id);
+    if (deal.status === "cancelled") {
+      throw new PostingError("이미 취소된 딜입니다.", 400);
+    }
+
+    // 1. null deals.*_txn_id
+    await tx
+      .update(deals)
+      .set({ buyTxnId: null, sellTxnId: null, extraTxnId: null })
+      .where(eq(deals.id, id));
+
+    // 2. DELETE flip_extra for deal
+    await tx
+      .delete(txns)
+      .where(and(eq(txns.dealId, id), eq(txns.category, "flip_extra")));
+
+    // 3–4. installment txns then installments row
+    const instRows = await tx
+      .select()
+      .from(installments)
+      .where(eq(installments.dealId, id))
+      .limit(1);
+    const inst = instRows[0];
+    if (inst) {
+      await tx.delete(txns).where(eq(txns.installmentId, inst.id));
+      await tx.delete(installments).where(eq(installments.id, inst.id));
+    }
+
+    // 5. DELETE flip_buy / flip_sell
+    await tx
+      .delete(txns)
+      .where(and(eq(txns.dealId, id), inArray(txns.category, ["flip_buy", "flip_sell"])));
+
+    // 6. status=cancelled (keep cost columns)
+    const updated = await tx
+      .update(deals)
+      .set({ status: "cancelled" })
+      .where(eq(deals.id, id))
+      .returning();
+    return updated[0]!;
+  });
+}
+
+export async function setExtraCost(
+  dealId: string,
+  extraCost: number,
+  opts: PostingOpts & { account?: Account; booked_at?: string } = {},
+): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const id = requireUuid(dealId);
+  const extra = assertWon(extraCost);
+  if (extra < 0) throw new PostingError("추가 비용은 0원 이상이어야 합니다.", 400);
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const deal = await requireDeal(tx, id);
+    rejectCancelled(deal);
+    await syncExtra(tx, deal, extra, {
+      account: opts.account,
+      booked_at: opts.booked_at,
+    });
+    return requireDeal(tx, id);
+  });
+}
+
+export async function updateDealAmounts(
+  dealId: string,
+  patch: AmountsPatch,
+  opts: PostingOpts = {},
+): Promise<DealRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const id = requireUuid(dealId);
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const deal = await requireDeal(tx, id);
+    rejectCancelled(deal);
+    rejectInstallmentDeal(deal);
+
+    const cost = patch.cost_amount !== undefined ? assertWon(patch.cost_amount) : deal.costAmount;
+    const ship =
+      patch.ship_in_amount !== undefined ? assertWon(patch.ship_in_amount) : deal.shipInAmount;
+    const extra = patch.extra_cost !== undefined ? assertWon(patch.extra_cost) : deal.extraCost;
+    const sellPrice =
+      patch.sell_price !== undefined ? assertWon(patch.sell_price) : deal.sellPrice;
+    const sellFee = patch.sell_fee !== undefined ? assertWon(patch.sell_fee) : deal.sellFee;
+
+    if (cost < 0 || ship < 0 || extra < 0 || sellPrice < 0 || sellFee < 0) {
+      throw new PostingError("금액은 0원 이상이어야 합니다.", 400);
+    }
+    if (cost + ship <= 0) {
+      throw new PostingError("매수 금액(원가+배송)은 0원일 수 없습니다.", 400);
+    }
+
+    if (!deal.buyTxnId) {
+      throw new PostingError("매수 전표가 없어 금액을 수정할 수 없습니다.", 400);
+    }
+
+    // Same buy txn id — never INSERT a new flip_buy.
+    await tx
+      .update(txns)
+      .set({ amount: -(cost + ship) })
+      .where(eq(txns.id, deal.buyTxnId));
+
+    if (deal.status === "sold") {
+      const net = sellPrice - sellFee;
+      if (net <= 0) {
+        throw new PostingError("판매 순입금은 0원일 수 없습니다.", 400);
+      }
+      if (!deal.sellTxnId) {
+        throw new PostingError("매도 전표가 없습니다.", 400);
+      }
+      await tx.update(txns).set({ amount: net }).where(eq(txns.id, deal.sellTxnId));
+    }
+
+    await tx
+      .update(deals)
+      .set({
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+        costAmount: cost,
+        shipInAmount: ship,
+        extraCost: extra,
+        ...(deal.status === "sold" || patch.sell_price !== undefined || patch.sell_fee !== undefined
+          ? { sellPrice, sellFee }
+          : {}),
+      })
+      .where(eq(deals.id, id));
+
+    const afterCols = await requireDeal(tx, id);
+    await syncExtra(tx, afterCols, extra, { account: patch.extra_account });
+    return requireDeal(tx, id);
+  });
+}
+
+export async function applyDealPatch(
+  dealId: string,
+  patch: PatchDealInput,
+  opts: PostingOpts = {},
+): Promise<DealRow> {
+  if (patch.action === "list") return markListed(dealId, opts);
+  if (patch.action === "unlist") return unlistDeal(dealId, opts);
+  if (patch.action === "sell") {
+    const { action: _a, ...sell } = patch;
+    return markSold(dealId, sell, opts);
+  }
+  if (patch.action === "lose") return markLost(dealId, { lost_at: patch.lost_at }, opts);
+  if (patch.action === "cancel") return cancelDeal(dealId, opts);
+  return updateDealAmounts(dealId, patch, opts);
+}
+
+export function dealCostFields(d: DealRow): {
+  cost_amount: KRW;
+  ship_in_amount: KRW;
+  extra_cost: KRW;
+} {
+  return {
+    cost_amount: d.costAmount,
+    ship_in_amount: d.shipInAmount,
+    extra_cost: d.extraCost,
+  };
+}
+
+export function dealCostBasis(d: DealRow): KRW {
+  return costBasis(dealCostFields(d));
+}
