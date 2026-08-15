@@ -18,6 +18,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <Link href="/">대시보드</Link>
             <Link href="/deals">딜</Link>
             <Link href="/cash">전표</Link>
+            <Link href="/installments">할부</Link>
           </nav>
         </div>
         <form action="/api/auth/logout" method="post">

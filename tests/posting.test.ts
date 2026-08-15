@@ -7,8 +7,9 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as postDeals } from "../app/api/deals/route";
 import * as schema from "../lib/db/schema";
-import { txns } from "../lib/db/schema";
-import { queryDeals, serializeDeal } from "../lib/deals-view";
+import { installments, txns } from "../lib/db/schema";
+import { queryDashboardWidgets, queryDeals, serializeDeal } from "../lib/deals-view";
+import { queryInstallments } from "../lib/installments-view";
 import { costBasis, realizedProfit } from "../lib/money";
 import {
   cancelDeal,
@@ -67,6 +68,30 @@ const lump = (over: Partial<PurchaseInput> = {}): PurchaseInput => ({
   payment: { kind: "lump_sum", account: "toss_check" },
   ...over,
 });
+
+const installmentPay = {
+  kind: "installment" as const,
+  months: 3,
+  card_label: "삼성카드",
+  start_ym: "2026-08",
+  due_day: 15,
+  account: "other_card" as const,
+};
+
+const inst = (over: Partial<PurchaseInput> = {}): PurchaseInput => ({
+  title: "할부폰",
+  source_channel: "coupang",
+  purchased_at: "2026-08-10",
+  cost_amount: 90_000,
+  ship_in_amount: 3_000,
+  extra_cost: 0,
+  payment: installmentPay,
+  ...over,
+});
+
+function kstNoon(date: string): Date {
+  return new Date(`${date}T12:00:00+09:00`);
+}
 
 function jsonRequest(url: string, body: unknown): NextRequest {
   return new NextRequest(url, {
@@ -130,40 +155,177 @@ describe("posting + deals API", () => {
     expect(extras).toHaveLength(0);
   });
 
-  it("purchaseDeal and parse reject installment with 400", async () => {
-    const installment: PurchaseInput = {
-      title: "할부폰",
-      source_channel: "coupang",
-      purchased_at: "2026-08-10",
-      cost_amount: 90_000,
-      ship_in_amount: 3_000,
-      payment: {
-        kind: "installment",
-        months: 3,
-        card_label: "삼성카드",
-        start_ym: "2026-08",
-        due_day: 15,
-        account: "other_card",
-      },
-    };
+  it("installment purchase posts monthly rows and no flip_buy", async () => {
+    const deal = await purchaseDeal(inst({ extra_cost: 4_000 }), { db, now: kstNoon("2026-08-14") });
+    expect(deal.status).toBe("purchased");
+    expect(deal.paymentMethod).toBe("installment");
+    expect(deal.buyTxnId).toBeNull();
+    expect(deal.extraTxnId).toBeTruthy();
+    expect(deal.extraCost).toBe(4_000);
 
-    expect(() => parsePurchaseInput(installment)).toThrow(PostingError);
+    const rows = await db.select().from(txns).where(eq(txns.dealId, deal.id));
+    expect(rows.filter((t) => t.category === "flip_buy")).toHaveLength(0);
+    const monthly = rows
+      .filter((t) => t.category === "installment")
+      .sort((a, b) => a.bookedAt.localeCompare(b.bookedAt));
+    expect(monthly).toHaveLength(3);
+    expect(monthly.reduce((s, t) => s + t.amount, 0)).toBe(-(90_000 + 3_000));
+    expect(monthly.map((t) => t.bookedAt)).toEqual(["2026-08-15", "2026-09-15", "2026-10-15"]);
+    expect(monthly.every((t) => t.amount === -31_000)).toBe(true);
+    expect(monthly.every((t) => t.account === "other_card")).toBe(true);
+    expect(rows.filter((t) => t.category === "flip_extra")).toHaveLength(1);
+    expect(rows.find((t) => t.category === "flip_extra")?.amount).toBe(-4_000);
+
+    const sched = await db.select().from(installments).where(eq(installments.dealId, deal.id));
+    expect(sched).toHaveLength(1);
+    expect(sched[0]?.principal).toBe(93_000);
+    expect(sched[0]?.label).toBe("할부폰");
+    expect(sched[0]?.remainingMonths).toBe(3);
+
+    const dash = await queryDashboardWidgets("2026-08", db);
+    expect(dash.installment_due).toBe(31_000);
+  });
+
+  it("due_day 29 is 400", async () => {
+    const bad = inst({ payment: { ...installmentPay, due_day: 29 } });
+    expect(() => parsePurchaseInput(bad)).toThrow(PostingError);
     try {
-      parsePurchaseInput(installment);
+      parsePurchaseInput(bad);
     } catch (err) {
       expect(err).toBeInstanceOf(PostingError);
       expect((err as PostingError).status).toBe(400);
     }
-
-    await expect(purchaseDeal(installment, { db })).rejects.toMatchObject({
+    await expect(purchaseDeal(bad, { db })).rejects.toMatchObject({
       name: "PostingError",
       status: 400,
     });
-
-    const res = await postDeals(jsonRequest("http://localhost/api/deals", installment));
+    const res = await postDeals(jsonRequest("http://localhost/api/deals", bad));
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toMatch(/할부/);
+  });
+
+  it("UNIQUE (installment_id, booked_at) rejects a retry insert", async () => {
+    const deal = await purchaseDeal(inst(), { db });
+    const sched = await db.select().from(installments).where(eq(installments.dealId, deal.id));
+    const instId = sched[0]?.id;
+    expect(instId).toBeTruthy();
+    await expect(
+      db.insert(txns).values({
+        bookedAt: "2026-08-15",
+        amount: -1,
+        account: "other_card",
+        category: "installment",
+        dealId: deal.id,
+        installmentId: instId,
+        source: "manual",
+        reviewStatus: "posted",
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("updateDealAmounts keeps monthly txn ids and dates, rebuilds amounts", async () => {
+    const deal = await purchaseDeal(inst(), { db, now: kstNoon("2026-08-14") });
+    const before = await db
+      .select()
+      .from(txns)
+      .where(eq(txns.category, "installment"));
+    const beforeIds = before.map((t) => t.id).sort();
+    const beforeDates = before.map((t) => t.bookedAt).sort();
+
+    const updated = await updateDealAmounts(
+      deal.id,
+      { cost_amount: 80_000, ship_in_amount: 2_000 },
+      { db, now: kstNoon("2026-08-14") },
+    );
+    expect(updated.buyTxnId).toBeNull();
+    expect(updated.costAmount).toBe(80_000);
+
+    const after = await db
+      .select()
+      .from(txns)
+      .where(eq(txns.category, "installment"));
+    expect(after.map((t) => t.id).sort()).toEqual(beforeIds);
+    expect(after.map((t) => t.bookedAt).sort()).toEqual(beforeDates);
+    expect(after.reduce((s, t) => s + t.amount, 0)).toBe(-(80_000 + 2_000));
+    const sched = await db.select().from(installments).where(eq(installments.dealId, deal.id));
+    expect(sched[0]?.principal).toBe(82_000);
+    expect(sched[0]?.monthlyAmount * 2 + sched[0]!.lastAmount).toBe(82_000);
+  });
+
+  it("updateDealAmounts rejects months change with 400", async () => {
+    const deal = await purchaseDeal(inst(), { db });
+    await expect(updateDealAmounts(deal.id, { months: 6 }, { db })).rejects.toMatchObject({
+      name: "PostingError",
+      status: 400,
+    });
+    const sched = await db.select().from(installments).where(eq(installments.dealId, deal.id));
+    expect(sched[0]?.months).toBe(3);
+    const monthly = await db.select().from(txns).where(eq(txns.category, "installment"));
+    expect(monthly).toHaveLength(3);
+  });
+
+  it("cancel deletes installment schedule and monthly txns", async () => {
+    const deal = await purchaseDeal(inst({ extra_cost: 4_000 }), { db });
+    const cancelled = await cancelDeal(deal.id, { db });
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.buyTxnId).toBeNull();
+    const leftover = await db.select().from(txns).where(eq(txns.dealId, deal.id));
+    expect(leftover).toHaveLength(0);
+    const sched = await db.select().from(installments).where(eq(installments.dealId, deal.id));
+    expect(sched).toHaveLength(0);
+    const monthly = await db.select().from(txns).where(eq(txns.category, "installment"));
+    expect(monthly).toHaveLength(0);
+  });
+
+  it("remaining_months counts booked_at > injected today", async () => {
+    const beforeDue = await purchaseDeal(inst({ title: "before" }), {
+      db,
+      now: kstNoon("2026-08-14"),
+    });
+    const beforeSched = await db
+      .select()
+      .from(installments)
+      .where(eq(installments.dealId, beforeDue.id));
+    expect(beforeSched[0]?.remainingMonths).toBe(3);
+
+    await pglite.exec(
+      `TRUNCATE txns, installments, deals, import_batches, month_budgets
+       RESTART IDENTITY CASCADE`,
+    );
+
+    const onDue = await purchaseDeal(inst({ title: "on-due" }), {
+      db,
+      now: kstNoon("2026-08-15"),
+    });
+    const onDueSched = await db
+      .select()
+      .from(installments)
+      .where(eq(installments.dealId, onDue.id));
+    expect(onDueSched[0]?.remainingMonths).toBe(2);
+
+    const afterLast = await purchaseDeal(inst({ title: "after-last" }), {
+      db,
+      now: kstNoon("2026-10-15"),
+    });
+    const afterSched = await db
+      .select()
+      .from(installments)
+      .where(eq(installments.dealId, afterLast.id));
+    expect(afterSched[0]?.remainingMonths).toBe(0);
+
+    await updateDealAmounts(onDue.id, { cost_amount: 88_000 }, { db, now: kstNoon("2026-09-16") });
+    const recounted = await db
+      .select()
+      .from(installments)
+      .where(eq(installments.dealId, onDue.id));
+    expect(recounted[0]?.remainingMonths).toBe(1);
+  });
+
+  it("GET installments range groups by month", async () => {
+    await purchaseDeal(inst(), { db, now: kstNoon("2026-08-14") });
+    const cal = await queryInstallments("2026-08", "2026-10", db);
+    expect(cal.items).toHaveLength(1);
+    expect(cal.by_month.map((m) => m.ym)).toEqual(["2026-08", "2026-09", "2026-10"]);
+    expect(cal.by_month.every((m) => m.total === 31_000)).toBe(true);
   });
 
   it("sourced create is 400", async () => {

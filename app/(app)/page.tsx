@@ -22,7 +22,7 @@ export default async function DashboardPage() {
     { label: "당근 유입", hint: "이번 달 당근 현금 유입", value: w.daangn_inflow },
     { label: "토스 체크 유출", hint: "이번 달 토스 체크 posted 유출", value: w.toss_outflow },
     { label: "생활비/한도", hint: livingHint, value: w.living },
-    { label: "할부 도래", hint: "이번 달 고정지출", value: w.installment_due },
+    { label: "할부 도래", hint: "이번 달 고정지출", value: w.installment_due, href: "/installments" },
   ] as const;
 
   return (
@@ -41,7 +41,9 @@ export default async function DashboardPage() {
       <section className="widget-grid">
         {widgets.map((item) => (
           <article className="widget" key={item.label}>
-            <p className="label">{item.label}</p>
+            <p className="label">
+              {"href" in item && item.href ? <Link href={item.href}>{item.label}</Link> : item.label}
+            </p>
             <p className={`amount ${item.value < 0 ? "neg" : ""}`}>{formatWon(item.value)}</p>
             <p className="hint">{item.hint}</p>
           </article>

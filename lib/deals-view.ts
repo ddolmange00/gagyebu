@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { getDb } from "./db/client";
-import { deals, monthBudgets, txns } from "./db/schema";
+import { deals, installments, monthBudgets, txns } from "./db/schema";
 import { costBasis, realizedProfit, type KRW } from "./money";
 import {
   dealCostFields,
@@ -208,10 +208,16 @@ export async function queryDealById(
   const rows = await conn.select().from(deals).where(eq(deals.id, id)).limit(1);
   const deal = rows[0];
   if (!deal) return null;
+  const instRows = await conn
+    .select({ id: installments.id })
+    .from(installments)
+    .where(eq(installments.dealId, id))
+    .limit(1);
+  const instId = instRows[0]?.id;
   const linked = await conn
     .select()
     .from(txns)
-    .where(eq(txns.dealId, id))
+    .where(instId ? or(eq(txns.dealId, id), eq(txns.installmentId, instId))! : eq(txns.dealId, id))
     .orderBy(txns.bookedAt);
   return { deal: serializeDeal(deal), txns: linked };
 }
