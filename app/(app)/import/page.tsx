@@ -100,6 +100,12 @@ export default async function ImportPage({
                           승인
                         </button>
                       </form>
+                      <form method="post" action={`/api/import/${t.id}`}>
+                        <input type="hidden" name="action" value="delete" />
+                        <button className="danger-btn" type="submit">
+                          삭제
+                        </button>
+                      </form>
                     </td>
                   </tr>
                 ))}

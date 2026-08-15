@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { csvGeneric } from "../lib/import/csv-generic";
 import { importBatch, resolveAdapter } from "../lib/import/runner";
+import { parseBookedAt } from "../lib/import/types";
 import * as schema from "../lib/db/schema";
 import { deals, txns } from "../lib/db/schema";
 import { queryDashboardWidgets } from "../lib/deals-view";
@@ -13,6 +14,8 @@ import {
   acceptImportRow,
   cancelDeal,
   createDealFromImport,
+  deleteInboxRow,
+  deleteTxn,
   linkImportToDeal,
   markLost,
   markSold,
@@ -361,5 +364,54 @@ describe("CSV import + external_id idempotency", () => {
     const after = await queryDashboardWidgets("2026-08", db);
     expect(after.living).toBe(60_000);
     expect(after.toss_outflow).toBe(60_000);
+  });
+
+  it("imports datetime suffix and floored Excel serial as the calendar day", async () => {
+    const result = await importCsv(
+      db,
+      "date,amount,memo\n2026-08-01 14:32:10,10000,공간\n2026-08-02T09:01:00,20000,티\n45800.605,30000,엑셀정오이후\n",
+    );
+    expect(result.inserted).toBe(3);
+    const rows = await db.select().from(txns).where(eq(txns.reviewStatus, "inbox"));
+    const byMemo = Object.fromEntries(rows.map((r) => [r.memo, r.bookedAt]));
+    expect(byMemo["공간"]).toBe("2026-08-01");
+    expect(byMemo["티"]).toBe("2026-08-02");
+    expect(byMemo["엑셀정오이후"]).toBe("2025-05-23");
+  });
+
+  it("deletes a wrong-sign inbox row so it can be reimported", async () => {
+    await importCsv(db, "date,amount,memo\n2026-08-01,90000,잘못\n");
+    const inbox = (await db.select().from(txns).where(eq(txns.reviewStatus, "inbox")))[0]!;
+    expect(inbox.amount).toBe(-90_000);
+
+    await expect(deleteTxn(inbox.id, { db })).rejects.toMatchObject({
+      name: "PostingError",
+      status: 400,
+    });
+
+    await deleteInboxRow(inbox.id, { db });
+    const gone = await db.select().from(txns).where(eq(txns.id, inbox.id));
+    expect(gone).toHaveLength(0);
+
+    const again = await importCsv(db, "date,amount,memo\n2026-08-01,90000,잘못\n");
+    expect(again.inserted).toBe(1);
+  });
+});
+
+describe("parseBookedAt", () => {
+  it("floors Excel serial fractions so noon-or-later stays on the same day", () => {
+    // 45800.605 = 2025-05-23 14:31; rounding would jump to 2025-05-24.
+    expect(parseBookedAt("45800.605")).toBe("2025-05-23");
+    expect(parseBookedAt("45800")).toBe("2025-05-23");
+    expect(parseBookedAt("45800.999")).toBe("2025-05-23");
+  });
+
+  it("keeps the leading YYYY-MM-DD when a time or ISO T suffix is present", () => {
+    expect(parseBookedAt("2026-08-01 14:32:10")).toBe("2026-08-01");
+    expect(parseBookedAt("2026-08-01T14:32:10")).toBe("2026-08-01");
+    expect(parseBookedAt("2026-08-01T14:32:10+09:00")).toBe("2026-08-01");
+    expect(parseBookedAt("2026/08/01 09:00:00")).toBe("2026-08-01");
+    expect(parseBookedAt("2026.08.01T23:59:59")).toBe("2026-08-01");
+    expect(parseBookedAt("2026-08-01")).toBe("2026-08-01");
   });
 });

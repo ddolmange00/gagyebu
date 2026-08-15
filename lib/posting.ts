@@ -1177,6 +1177,20 @@ export async function deleteTxn(id: string, opts: PostingOpts = {}): Promise<voi
   });
 }
 
+export async function deleteInboxRow(id: string, opts: PostingOpts = {}): Promise<void> {
+  const today = todayKst(opts.now);
+  void today;
+  const txnId = requireTxnUuid(id);
+  const db = resolveDb(opts);
+  await db.transaction(async (tx) => {
+    const row = await requireTxn(tx, txnId);
+    if (row.reviewStatus !== "inbox" || row.category !== "unclassified") {
+      throw new PostingError("inbox 미분류 행만 삭제할 수 있습니다.", 400);
+    }
+    await tx.delete(txns).where(eq(txns.id, txnId));
+  });
+}
+
 export function parseAcceptImportInput(raw: unknown): AcceptImportInput {
   if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
   if (!isAcceptImportCategory(raw.category)) {

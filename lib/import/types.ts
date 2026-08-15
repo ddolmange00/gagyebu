@@ -37,7 +37,7 @@ const AMOUNT_HEADERS = /^(amount|raw_amount|금액|거래금액|이용금액|출
 const MEMO_HEADERS = /^(memo|적요|내용|가맹점|메모|설명|summary|비고)$/i;
 const ID_HEADERS = /^(id|external_id|txn_id|거래id|거래번호|승인번호)$/i;
 const ACCOUNT_HEADERS = /^(account|계정|계좌)$/i;
-const YMD_RE = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/;
+const YMD_RE = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?:[T\s].*)?$/;
 
 export function decodeUtf8(bytes: Uint8Array): string {
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
@@ -98,7 +98,8 @@ export function parseBookedAt(raw: string): string | null {
     const n = Number(t);
     // Excel serial dates; parser still does not flip amount signs.
     if (Number.isFinite(n) && n >= 20000 && n <= 80000) {
-      const utc = Date.UTC(1899, 11, 30) + Math.round(n) * 86_400_000;
+      // Floor the fraction so ≥12:00 stays on the same calendar day.
+      const utc = Date.UTC(1899, 11, 30) + Math.floor(n) * 86_400_000;
       const d = new Date(utc);
       const ymd = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
       return isValidYmd(ymd) ? ymd : null;
