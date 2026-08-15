@@ -4,6 +4,10 @@ import { deals, monthBudgets, txns } from "./db/schema";
 import { costBasis, realizedProfit, type KRW } from "./money";
 import {
   dealCostFields,
+  isAccount,
+  isTxnWriteCategory,
+  isYm,
+  type Account,
   type DealRow,
   type LedgerDb,
   type TxnRow,
@@ -51,6 +55,19 @@ export const DEAL_STATUSES = [
   "lost",
   "cancelled",
 ] as const;
+
+export const TXN_CATEGORIES = [
+  "flip_buy",
+  "flip_sell",
+  "flip_extra",
+  "living",
+  "card_bill",
+  "installment",
+  "adjust",
+  "unclassified",
+] as const;
+
+export const TXN_ACCOUNTS = ["toss_check", "cash", "other_card", "transfer"] as const;
 
 export type DealJson = {
   id: string;
@@ -207,6 +224,7 @@ export type DashboardWidgets = {
   toss_outflow: KRW;
   living: KRW;
   living_limit: KRW | null;
+  living_notes: string | null;
   installment_due: KRW;
   recent: DealJson[];
 };
@@ -298,6 +316,7 @@ export async function queryDashboardWidgets(
     .where(eq(monthBudgets.ym, ym))
     .limit(1);
   const living_limit = budgetRows[0]?.livingLimit ?? null;
+  const living_notes = budgetRows[0]?.notes ?? null;
 
   const recentRows = await conn.select().from(deals).orderBy(desc(deals.createdAt)).limit(10);
 
@@ -309,7 +328,111 @@ export async function queryDashboardWidgets(
     toss_outflow,
     living,
     living_limit,
+    living_notes,
     installment_due,
     recent: recentRows.map(serializeDeal),
+  };
+}
+
+export type TxnJson = {
+  id: string;
+  booked_at: string;
+  amount: number;
+  account: TxnRow["account"];
+  category: TxnRow["category"];
+  deal_id: string | null;
+  installment_id: string | null;
+  source: TxnRow["source"];
+  review_status: TxnRow["reviewStatus"];
+  memo: string | null;
+  created_at: string;
+  writable: boolean;
+};
+
+export type TxnFilters = {
+  ym?: string;
+  account?: string;
+  category?: string;
+};
+
+export type TxnSums = {
+  net: KRW;
+  outflow: KRW;
+  inflow: KRW;
+  living: KRW;
+  by_account: Record<Account, KRW>;
+  by_category: Record<string, KRW>;
+};
+
+export function serializeTxn(t: TxnRow): TxnJson {
+  return {
+    id: t.id,
+    booked_at: t.bookedAt,
+    amount: t.amount,
+    account: t.account,
+    category: t.category,
+    deal_id: t.dealId,
+    installment_id: t.installmentId,
+    source: t.source,
+    review_status: t.reviewStatus,
+    memo: t.memo,
+    created_at: t.createdAt instanceof Date ? t.createdAt.toISOString() : String(t.createdAt),
+    writable: isTxnWriteCategory(t.category),
+  };
+}
+
+export async function queryTxns(
+  filters: TxnFilters = {},
+  db?: LedgerDb,
+): Promise<{ txns: TxnJson[]; sums: TxnSums }> {
+  const conn = resolveDb(db);
+  const conds = [];
+  if (filters.ym) {
+    if (!isYm(filters.ym)) throw new Error("연월이 올바르지 않습니다.");
+    const { start, next } = monthBounds(filters.ym);
+    conds.push(and(gte(txns.bookedAt, start), lt(txns.bookedAt, next)));
+  }
+  if (filters.account) {
+    if (!isAccount(filters.account)) throw new Error("계정이 올바르지 않습니다.");
+    conds.push(eq(txns.account, filters.account));
+  }
+  if (filters.category) {
+    if (!(TXN_CATEGORIES as readonly string[]).includes(filters.category)) {
+      throw new Error("카테고리가 올바르지 않습니다.");
+    }
+    conds.push(eq(txns.category, filters.category as TxnRow["category"]));
+  }
+
+  const rows = await conn
+    .select()
+    .from(txns)
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(desc(txns.bookedAt), desc(txns.createdAt));
+
+  const by_account: Record<Account, KRW> = {
+    toss_check: 0,
+    cash: 0,
+    other_card: 0,
+    transfer: 0,
+  };
+  const by_category: Record<string, KRW> = {};
+  let net = 0;
+  let outflow = 0;
+  let inflow = 0;
+  let living = 0;
+  for (const r of rows) {
+    net += r.amount;
+    by_account[r.account] += r.amount;
+    by_category[r.category] = (by_category[r.category] ?? 0) + r.amount;
+    if (r.amount < 0) outflow += Math.abs(r.amount);
+    if (r.amount > 0) inflow += r.amount;
+    if (r.category === "living" && r.reviewStatus === "posted" && r.amount < 0) {
+      living += Math.abs(r.amount);
+    }
+  }
+
+  return {
+    txns: rows.map(serializeTxn),
+    sums: { net, outflow, inflow, living, by_account, by_category },
   };
 }

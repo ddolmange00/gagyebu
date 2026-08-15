@@ -8,10 +8,13 @@ export const dynamic = "force-dynamic";
 export default async function DashboardPage() {
   const { ym } = todayKst();
   const w = await queryDashboardWidgets(ym);
+  const remaining = w.living_limit == null ? null : w.living_limit - w.living;
   const livingHint =
     w.living_limit == null
       ? "한도 없음"
-      : `한도 ${formatWon(w.living_limit)}`;
+      : remaining != null && remaining >= 0
+        ? `한도 ${formatWon(w.living_limit)} · 잔여 ${formatWon(remaining)}`
+        : `한도 ${formatWon(w.living_limit)} · 초과 ${formatWon(w.living - (w.living_limit ?? 0))}`;
 
   const widgets = [
     { label: "실현 P&L", hint: "이번 달 플립 실현 손익", value: w.realized_pnl },
@@ -26,9 +29,14 @@ export default async function DashboardPage() {
     <main>
       <div className="dash-head">
         <h2>{ym} 대시보드</h2>
-        <Link className="primary-btn" href="/deals/new">
-          매수 등록
-        </Link>
+        <div className="form-actions">
+          <Link className="ghost-btn" href="/cash">
+            전표
+          </Link>
+          <Link className="primary-btn" href="/deals/new">
+            매수 등록
+          </Link>
+        </div>
       </div>
       <section className="widget-grid">
         {widgets.map((item) => (

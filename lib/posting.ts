@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getDb } from "./db/client";
 import * as schema from "./db/schema";
-import { deals, installments, txns } from "./db/schema";
+import { deals, installments, monthBudgets, txns } from "./db/schema";
 import { assertWon, costBasis, type KRW } from "./money";
 import { todayKst } from "./ym";
 
@@ -60,6 +60,33 @@ export type PatchDealInput =
   | { action: "cancel" }
   | ({ action?: undefined } & AmountsPatch);
 
+export type TxnWriteCategory = "living" | "card_bill" | "adjust";
+
+export type TxnWriteInput = {
+  booked_at: string;
+  amount: number;
+  account: Account;
+  category: TxnWriteCategory;
+  memo?: string;
+};
+
+export type TxnPatchInput = {
+  booked_at?: string;
+  amount?: number;
+  account?: Account;
+  memo?: string | null;
+  category?: TxnWriteCategory;
+  /** Original amount token so form strings can be coerced as outflow. */
+  amountRaw?: unknown;
+};
+
+export type MonthBudgetInput = {
+  living_limit: number;
+  notes?: string | null;
+};
+
+export type MonthBudgetRow = typeof monthBudgets.$inferSelect;
+
 export type DealRow = typeof deals.$inferSelect;
 export type TxnRow = typeof txns.$inferSelect;
 
@@ -84,7 +111,16 @@ export class PostingError extends Error {
 const ACCOUNTS: readonly Account[] = ["toss_check", "cash", "other_card", "transfer"];
 const SOURCE_CHANNELS: readonly SourceChannel[] = ["coupang", "other"];
 const SELL_CHANNELS: readonly SellChannel[] = ["daangn", "other"];
+const WRITE_CATEGORIES: readonly TxnWriteCategory[] = ["living", "card_bill", "adjust"];
+const FORBIDDEN_TXN_WRITE = [
+  "flip_buy",
+  "flip_sell",
+  "flip_extra",
+  "installment",
+  "unclassified",
+] as const;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const YM_RE = /^\d{4}-\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isAccount(v: unknown): v is Account {
@@ -104,6 +140,16 @@ export function isYmd(v: unknown): v is string {
   const [y, m, d] = v.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function isYm(v: unknown): v is string {
+  if (typeof v !== "string" || !YM_RE.test(v)) return false;
+  const [, m] = v.split("-").map(Number);
+  return m >= 1 && m <= 12;
+}
+
+export function isTxnWriteCategory(v: unknown): v is TxnWriteCategory {
+  return typeof v === "string" && (WRITE_CATEGORIES as readonly string[]).includes(v);
 }
 
 export function isUuid(v: unknown): v is string {
@@ -749,4 +795,257 @@ export function dealCostFields(d: DealRow): {
 
 export function dealCostBasis(d: DealRow): KRW {
   return costBasis(dealCostFields(d));
+}
+
+function requireTxnUuid(id: string): string {
+  if (!isUuid(id)) throw new PostingError("전표를 찾을 수 없습니다.", 404);
+  return id;
+}
+
+function rejectForbiddenTxnWrite(category: unknown): void {
+  if (typeof category === "string" && (FORBIDDEN_TXN_WRITE as readonly string[]).includes(category)) {
+    throw new PostingError("플립·할부·미분류 전표는 이 API로 만들 수 없습니다.", 400);
+  }
+}
+
+function requireCashCategory(category: string, verb: "수정" | "삭제"): TxnWriteCategory {
+  if (!isTxnWriteCategory(category)) {
+    throw new PostingError(`플립·할부 전표는 ${verb}할 수 없습니다.`, 400);
+  }
+  return category;
+}
+
+function coerceWriteAmount(
+  category: TxnWriteCategory,
+  raw: unknown,
+  label = "금액",
+): KRW {
+  const loose = typeof raw === "string";
+  const n = parseWon(raw, label);
+  if (n === 0) throw new PostingError("금액은 0원일 수 없습니다.", 400);
+  if (category === "living" || category === "card_bill") {
+    if (n > 0) {
+      // HTML forms send a positive 지출액; JSON must already be signed outflow.
+      if (loose) return assertWon(-n);
+      throw new PostingError("생활비·카드 대금은 음수여야 합니다.", 400);
+    }
+  }
+  return n;
+}
+
+function parseOptionalMemo(raw: unknown): string | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return undefined;
+  return String(raw);
+}
+
+export function parseTxnWriteInput(raw: unknown): TxnWriteInput {
+  if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
+  rejectForbiddenTxnWrite(raw.category);
+  if (!isTxnWriteCategory(raw.category)) {
+    throw new PostingError("카테고리가 올바르지 않습니다.", 400);
+  }
+  if (!isYmd(raw.booked_at)) {
+    throw new PostingError("장부일이 올바르지 않습니다.", 400);
+  }
+  if (!isAccount(raw.account)) {
+    throw new PostingError("계정이 올바르지 않습니다.", 400);
+  }
+  const memo = parseOptionalMemo(raw.memo);
+  return {
+    booked_at: raw.booked_at,
+    amount: coerceWriteAmount(raw.category, raw.amount),
+    account: raw.account,
+    category: raw.category,
+    ...(memo !== undefined ? { memo } : {}),
+  };
+}
+
+export function parseTxnPatchInput(raw: unknown): TxnPatchInput {
+  if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
+  if (raw.category != null && raw.category !== "") {
+    rejectForbiddenTxnWrite(raw.category);
+    if (!isTxnWriteCategory(raw.category)) {
+      throw new PostingError("카테고리가 올바르지 않습니다.", 400);
+    }
+  }
+  const patch: TxnPatchInput = {};
+  if (isTxnWriteCategory(raw.category)) patch.category = raw.category;
+  if (raw.booked_at !== undefined && raw.booked_at !== "") {
+    if (!isYmd(raw.booked_at)) throw new PostingError("장부일이 올바르지 않습니다.", 400);
+    patch.booked_at = raw.booked_at;
+  }
+  if (raw.account !== undefined && raw.account !== "") {
+    if (!isAccount(raw.account)) throw new PostingError("계정이 올바르지 않습니다.", 400);
+    patch.account = raw.account;
+  }
+  if (raw.amount !== undefined && raw.amount !== "") {
+    // Sign is checked after the existing row's category is known.
+    const n = parseWon(raw.amount, "금액");
+    if (n === 0) throw new PostingError("금액은 0원일 수 없습니다.", 400);
+    patch.amount = n;
+    patch.amountRaw = raw.amount;
+  }
+  if (raw.memo !== undefined) {
+    patch.memo = raw.memo === null || raw.memo === "" ? null : String(raw.memo);
+  }
+  return patch;
+}
+
+export function parseMonthBudgetInput(raw: unknown): MonthBudgetInput {
+  if (!isRecord(raw)) throw new PostingError("잘못된 요청입니다.", 400);
+  const notes =
+    raw.notes === undefined
+      ? undefined
+      : raw.notes === null || raw.notes === ""
+        ? null
+        : String(raw.notes);
+  return {
+    living_limit: parseNonnegWon(raw.living_limit, "생활비 한도"),
+    ...(notes !== undefined ? { notes } : {}),
+  };
+}
+
+async function requireTxn(tx: LedgerDb, id: string): Promise<TxnRow> {
+  const rows = await tx.select().from(txns).where(eq(txns.id, id)).limit(1);
+  const row = rows[0];
+  if (!row) throw new PostingError("전표를 찾을 수 없습니다.", 404);
+  return row;
+}
+
+export async function recordCashTxn(
+  input: TxnWriteInput,
+  opts: PostingOpts = {},
+): Promise<TxnRow> {
+  const today = todayKst(opts.now);
+  void today;
+  if (!isTxnWriteCategory(input.category)) {
+    throw new PostingError("카테고리가 올바르지 않습니다.", 400);
+  }
+  if (!isYmd(input.booked_at)) {
+    throw new PostingError("장부일이 올바르지 않습니다.", 400);
+  }
+  if (!isAccount(input.account)) {
+    throw new PostingError("계정이 올바르지 않습니다.", 400);
+  }
+  const amount = coerceWriteAmount(input.category, input.amount);
+  const db = resolveDb(opts);
+  const id = randomUUID();
+  const inserted = await db
+    .insert(txns)
+    .values({
+      id,
+      bookedAt: input.booked_at,
+      amount,
+      account: input.account,
+      category: input.category,
+      source: "manual",
+      reviewStatus: "posted",
+      memo: input.memo?.trim() ? input.memo : null,
+    })
+    .returning();
+  return inserted[0]!;
+}
+
+export async function recordLiving(
+  input: Omit<TxnWriteInput, "category">,
+  opts: PostingOpts = {},
+): Promise<TxnRow> {
+  return recordCashTxn({ ...input, category: "living" }, opts);
+}
+
+export async function recordCardBill(
+  input: Omit<TxnWriteInput, "category">,
+  opts: PostingOpts = {},
+): Promise<TxnRow> {
+  return recordCashTxn({ ...input, category: "card_bill" }, opts);
+}
+
+export async function recordAdjust(
+  input: Omit<TxnWriteInput, "category">,
+  opts: PostingOpts = {},
+): Promise<TxnRow> {
+  return recordCashTxn({ ...input, category: "adjust" }, opts);
+}
+
+export async function updateTxn(
+  id: string,
+  patch: TxnPatchInput,
+  opts: PostingOpts = {},
+): Promise<TxnRow> {
+  const today = todayKst(opts.now);
+  void today;
+  const txnId = requireTxnUuid(id);
+  const db = resolveDb(opts);
+  return db.transaction(async (tx) => {
+    const row = await requireTxn(tx, txnId);
+    const category = requireCashCategory(row.category, "수정");
+    if (patch.category != null && patch.category !== row.category) {
+      throw new PostingError("카테고리는 바꿀 수 없습니다.", 400);
+    }
+
+    const next: {
+      bookedAt?: string;
+      amount?: number;
+      account?: Account;
+      memo?: string | null;
+    } = {};
+    if (patch.booked_at !== undefined) {
+      if (!isYmd(patch.booked_at)) throw new PostingError("장부일이 올바르지 않습니다.", 400);
+      next.bookedAt = patch.booked_at;
+    }
+    if (patch.account !== undefined) {
+      if (!isAccount(patch.account)) throw new PostingError("계정이 올바르지 않습니다.", 400);
+      next.account = patch.account;
+    }
+    if (patch.amount !== undefined) {
+      const rawAmount = patch.amountRaw !== undefined ? patch.amountRaw : patch.amount;
+      next.amount = coerceWriteAmount(category, rawAmount);
+    }
+    if (patch.memo !== undefined) {
+      next.memo = patch.memo === null || patch.memo === "" ? null : patch.memo;
+    }
+
+    if (Object.keys(next).length === 0) return row;
+    const updated = await tx.update(txns).set(next).where(eq(txns.id, txnId)).returning();
+    return updated[0]!;
+  });
+}
+
+export async function deleteTxn(id: string, opts: PostingOpts = {}): Promise<void> {
+  const today = todayKst(opts.now);
+  void today;
+  const txnId = requireTxnUuid(id);
+  const db = resolveDb(opts);
+  await db.transaction(async (tx) => {
+    const row = await requireTxn(tx, txnId);
+    requireCashCategory(row.category, "삭제");
+    await tx.delete(txns).where(eq(txns.id, txnId));
+  });
+}
+
+export async function setMonthBudget(
+  ym: string,
+  input: MonthBudgetInput,
+  opts: PostingOpts = {},
+): Promise<{ ym: string; living_limit: KRW; notes: string | null }> {
+  const today = todayKst(opts.now);
+  void today;
+  if (!isYm(ym)) throw new PostingError("연월이 올바르지 않습니다.", 400);
+  const livingLimit = parseNonnegWon(input.living_limit, "생활비 한도");
+  const notes =
+    input.notes === undefined || input.notes === null || input.notes === ""
+      ? null
+      : String(input.notes);
+  const db = resolveDb(opts);
+  const rows = await db
+    .insert(monthBudgets)
+    .values({ ym, livingLimit, notes })
+    .onConflictDoUpdate({
+      target: monthBudgets.ym,
+      set: { livingLimit, notes },
+    })
+    .returning();
+  const row = rows[0]!;
+  return { ym: row.ym, living_limit: row.livingLimit, notes: row.notes ?? null };
 }
