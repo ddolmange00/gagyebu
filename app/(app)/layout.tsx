@@ -13,13 +13,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="app-shell">
       <header className="app-header">
         <div className="brand-row">
-          <h1>리세일 P&L</h1>
+          <Link href="/" className="brand">
+            <img className="brand-mark" src="/moni-p-mark.jpg" alt="" width={36} height={36} />
+            <h1>모니 P</h1>
+          </Link>
           <nav className="app-nav">
             <Link href="/">대시보드</Link>
             <Link href="/deals">딜</Link>
             <Link href="/cash">전표</Link>
             <Link href="/installments">할부</Link>
             <Link href="/import">임포트</Link>
+            <Link href="/help">사용법</Link>
           </nav>
         </div>
         <form action="/api/auth/logout" method="post">

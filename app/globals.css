@@ -68,6 +68,29 @@ textarea {
   min-width: 0;
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  text-decoration: none;
+}
+
+.brand-mark {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+
+.login-wordmark {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: -0.35rem -0.15rem 0.35rem;
+  border-radius: 10px;
+}
+
 .app-nav {
   display: flex;
   gap: 0.85rem;
@@ -195,6 +218,39 @@ textarea {
 
 .login-card .lead {
   margin: 0 0 1.2rem;
+  color: var(--muted);
+}
+
+.help {
+  max-width: 42rem;
+}
+
+.help h3 {
+  margin: 1.75rem 0 0.55rem;
+  font-size: 1.05rem;
+}
+
+.help ul,
+.help ol {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.help li {
+  margin: 0.35rem 0;
+}
+
+.help-dl {
+  margin: 0.5rem 0 0;
+}
+
+.help-dl dt {
+  margin-top: 0.85rem;
+  font-weight: 700;
+}
+
+.help-dl dd {
+  margin: 0.2rem 0 0;
   color: var(--muted);
 }
 
