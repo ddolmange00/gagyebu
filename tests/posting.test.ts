@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as postDeals } from "../app/api/deals/route";
 import * as schema from "../lib/db/schema";
 import { txns } from "../lib/db/schema";
-import { serializeDeal } from "../lib/deals-view";
+import { queryDeals, serializeDeal } from "../lib/deals-view";
 import { costBasis, realizedProfit } from "../lib/money";
 import {
   cancelDeal,
@@ -286,6 +286,58 @@ describe("posting + deals API", () => {
     }));
     const sells = await db.select().from(txns).where(eq(txns.category, "flip_sell"));
     expect(sells).toHaveLength(0);
+  });
+
+  it("rejects cancel unless purchased or listed", async () => {
+    const soldDeal = await purchaseDeal(lump({ extra_cost: 0, title: "sold-cancel" }), { db });
+    await markSold(
+      soldDeal.id,
+      {
+        sold_at: "2026-08-20",
+        sell_price: 120_000,
+        sell_fee: 0,
+        sell_channel: "daangn",
+        account: "cash",
+      },
+      { db },
+    );
+    await expect(cancelDeal(soldDeal.id, { db })).rejects.toMatchObject({
+      name: "PostingError",
+      status: 400,
+    });
+    const stillSold = await db.select().from(txns).where(eq(txns.dealId, soldDeal.id));
+    expect(stillSold.some((t) => t.category === "flip_sell")).toBe(true);
+
+    const lostDeal = await purchaseDeal(lump({ extra_cost: 0, title: "lost-cancel" }), { db });
+    await markLost(lostDeal.id, { lost_at: "2026-08-18" }, { db });
+    await expect(cancelDeal(lostDeal.id, { db })).rejects.toMatchObject({
+      name: "PostingError",
+      status: 400,
+    });
+  });
+
+  it("list ym totals.realized_pnl only counts sold_at in that month", async () => {
+    const deal = await purchaseDeal(
+      lump({ purchased_at: "2026-07-10", extra_cost: 0, title: "cross-month" }),
+      { db },
+    );
+    await markSold(
+      deal.id,
+      {
+        sold_at: "2026-09-05",
+        sell_price: 120_000,
+        sell_fee: 0,
+        sell_channel: "daangn",
+        account: "cash",
+      },
+      { db },
+    );
+    const july = await queryDeals({ ym: "2026-07" }, db);
+    expect(july.deals).toHaveLength(1);
+    expect(july.totals.realized_pnl).toBe(0);
+    const sept = await queryDeals({ ym: "2026-09" }, db);
+    expect(sept.deals).toHaveLength(1);
+    expect(sept.totals.realized_pnl).toBe(27_000);
   });
 
   it("markListed / unlist change status only", async () => {

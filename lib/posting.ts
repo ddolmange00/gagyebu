@@ -586,22 +586,23 @@ export async function cancelDeal(dealId: string, opts: PostingOpts = {}): Promis
   const db = resolveDb(opts);
   return db.transaction(async (tx) => {
     const deal = await requireDeal(tx, id);
-    if (deal.status === "cancelled") {
-      throw new PostingError("이미 취소된 딜입니다.", 400);
+    if (deal.status !== "purchased" && deal.status !== "listed") {
+      throw new PostingError(
+        deal.status === "cancelled" ? "이미 취소된 딜입니다." : "보유·판매중 딜만 취소할 수 있습니다.",
+        400,
+      );
     }
 
-    // 1. null deals.*_txn_id
+    // Null deal→txn FKs first so DELETE is legal even if DEFERRABLE is off; extra, then installment children before the schedule row, then buy/sell.
     await tx
       .update(deals)
       .set({ buyTxnId: null, sellTxnId: null, extraTxnId: null })
       .where(eq(deals.id, id));
 
-    // 2. DELETE flip_extra for deal
     await tx
       .delete(txns)
       .where(and(eq(txns.dealId, id), eq(txns.category, "flip_extra")));
 
-    // 3–4. installment txns then installments row
     const instRows = await tx
       .select()
       .from(installments)
@@ -613,12 +614,10 @@ export async function cancelDeal(dealId: string, opts: PostingOpts = {}): Promis
       await tx.delete(installments).where(eq(installments.id, inst.id));
     }
 
-    // 5. DELETE flip_buy / flip_sell
     await tx
       .delete(txns)
       .where(and(eq(txns.dealId, id), inArray(txns.category, ["flip_buy", "flip_sell"])));
 
-    // 6. status=cancelled (keep cost columns)
     const updated = await tx
       .update(deals)
       .set({ status: "cancelled" })

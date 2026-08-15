@@ -164,9 +164,18 @@ export async function queryDeals(
   const json = rows.map(serializeDeal);
   let inventory_cost = 0;
   let realized_pnl = 0;
+  const soldMonth = filters.ym ? monthBounds(filters.ym) : null;
   for (const d of json) {
     if (d.status === "purchased" || d.status === "listed") inventory_cost += d.cost_basis;
-    if (d.realized_profit != null) realized_pnl += d.realized_profit;
+    if (d.realized_profit == null) continue;
+    // Monthly P&L follows sold_at only — a July buy sold in September must not land in July totals.
+    if (
+      soldMonth &&
+      (!d.sold_at || d.sold_at < soldMonth.start || d.sold_at >= soldMonth.next)
+    ) {
+      continue;
+    }
+    realized_pnl += d.realized_profit;
   }
   return {
     deals: json,
