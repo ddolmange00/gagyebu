@@ -6,6 +6,12 @@ export type ChartSeries = {
   value: number;
 };
 
+export function chartTickAnchor(index: number, total: number): "start" | "middle" | "end" {
+  if (index === 0) return "start";
+  if (index === total - 1) return "end";
+  return "middle";
+}
+
 export function SparkArea({
   points,
   height = 168,
@@ -56,8 +62,14 @@ export function SparkArea({
         <path d={area} className={`chart-fill chart-fill-${tone}`} />
         <path d={line} className="chart-line" stroke={stroke} />
         <circle cx={last.x} cy={last.y} r="4.5" fill={stroke} />
-        {ticks.map((t) => (
-          <text key={t.key} x={t.x} y={height - 8} className="chart-tick" textAnchor="middle">
+        {ticks.map((t, index) => (
+          <text
+            key={t.key}
+            x={t.x}
+            y={height - 8}
+            className="chart-tick"
+            textAnchor={chartTickAnchor(index, ticks.length)}
+          >
             {t.label}
           </text>
         ))}
