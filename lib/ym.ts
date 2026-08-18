@@ -32,3 +32,62 @@ export function installmentBookedAt(startYm: string, dueDay: number, i: number):
   const ym = addMonthsYm(startYm, i);
   return `${ym}-${String(dueDay).padStart(2, "0")}`;
 }
+
+const YMD_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+export function isYmdLoose(v: unknown): v is string {
+  return typeof v === "string" && YMD_RE.test(v);
+}
+
+function utcFromYmd(ymd: string): Date {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+function ymdFromUtc(dt: Date): string {
+  return dt.toISOString().slice(0, 10);
+}
+
+export function addDaysYmd(ymd: string, delta: number): string {
+  const dt = utcFromYmd(ymd);
+  dt.setUTCDate(dt.getUTCDate() + delta);
+  return ymdFromUtc(dt);
+}
+
+/** Monday of the ISO week that contains `ymd`. */
+export function startOfIsoWeek(ymd: string): string {
+  const dt = utcFromYmd(ymd);
+  const mon0 = (dt.getUTCDay() + 6) % 7;
+  dt.setUTCDate(dt.getUTCDate() - mon0);
+  return ymdFromUtc(dt);
+}
+
+export function startOfMonthYmd(ymd: string): string {
+  return `${ymd.slice(0, 7)}-01`;
+}
+
+export function startOfYearYmd(ymd: string): string {
+  return `${ymd.slice(0, 4)}-01-01`;
+}
+
+export function daysInclusive(from: string, to: string): string[] {
+  const out: string[] = [];
+  let cur = from;
+  while (cur <= to) {
+    out.push(cur);
+    cur = addDaysYmd(cur, 1);
+  }
+  return out;
+}
+
+export type PeriodBounds = { start: string; next: string };
+
+export function weekBounds(ymd: string): PeriodBounds {
+  const start = startOfIsoWeek(ymd);
+  return { start, next: addDaysYmd(start, 7) };
+}
+
+export function yearBounds(ymd: string): PeriodBounds {
+  const year = Number(ymd.slice(0, 4));
+  return { start: `${year}-01-01`, next: `${year + 1}-01-01` };
+}

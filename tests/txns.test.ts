@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
@@ -20,39 +18,7 @@ import {
   type LedgerDb,
   type PurchaseInput,
 } from "../lib/posting";
-
-const INIT_SQL = readFileSync(resolve(__dirname, "../drizzle/0000_init.sql"), "utf8");
-
-function stripPgcrypto(sql: string): string {
-  return sql.replace(/CREATE EXTENSION IF NOT EXISTS pgcrypto;\s*/i, "");
-}
-
-function stripDeferrable(sql: string): string {
-  return sql.replace(/ DEFERRABLE INITIALLY DEFERRED/gi, "");
-}
-
-async function tryExec(sql: string): Promise<{ db: PGlite } | { error: string }> {
-  const db = new PGlite();
-  try {
-    await db.exec(sql);
-    return { db };
-  } catch (err) {
-    await db.close();
-    return { error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-async function applyInit(): Promise<PGlite> {
-  const full = await tryExec(INIT_SQL);
-  if ("db" in full) return full.db;
-  const noExt = await tryExec(stripPgcrypto(INIT_SQL));
-  if ("db" in noExt) return noExt.db;
-  const stripped = await tryExec(stripDeferrable(stripPgcrypto(INIT_SQL)));
-  if ("db" in stripped) return stripped.db;
-  throw new Error(
-    `failed to apply 0000_init.sql on PGlite: ${full.error} | ${noExt.error} | ${stripped.error}`,
-  );
-}
+import { applySchema, TRUNCATE_SQL } from "./apply-schema";
 
 const lump = (over: Partial<PurchaseInput> = {}): PurchaseInput => ({
   title: "에어팟",
@@ -78,7 +44,7 @@ describe("living + budget + toss outflow", () => {
   let db: LedgerDb;
 
   beforeAll(async () => {
-    pglite = await applyInit();
+    pglite = await applySchema();
     db = drizzle({ client: pglite, schema }) as unknown as LedgerDb;
   }, 30_000);
 
@@ -88,8 +54,7 @@ describe("living + budget + toss outflow", () => {
 
   beforeEach(async () => {
     await pglite.exec(
-      `TRUNCATE txns, installments, deals, import_batches, month_budgets
-       RESTART IDENTITY CASCADE`,
+      TRUNCATE_SQL,
     );
   });
 

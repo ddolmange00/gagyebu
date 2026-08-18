@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { TagPicker } from "@/app/components/tag-picker";
+import { listTags } from "@/lib/tags";
 import { todayKst } from "@/lib/ym";
 import { PurchasePaymentFields } from "./payment-fields";
 
@@ -11,6 +13,7 @@ export default async function NewDealPage({
 }) {
   const { error } = await searchParams;
   const { date, ym } = todayKst();
+  const productTags = await listTags("product");
 
   return (
     <main>
@@ -23,6 +26,12 @@ export default async function NewDealPage({
       {error ? <p className="err">{error}</p> : null}
 
       <form className="form-card" method="post" action="/api/deals">
+        <TagPicker
+          tags={productTags.map((t) => ({ id: t.id, name: t.name }))}
+          titleInputName="title"
+          label="상품 태그"
+          placeholder="에어팟 프로 2"
+        />
         <label>
           제목
           <input name="title" type="text" required maxLength={200} />

@@ -1,11 +1,12 @@
 import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { getDb } from "./db/client";
-import { deals, installments, monthBudgets, txns } from "./db/schema";
+import { deals, installments, monthBudgets, tags, txns } from "./db/schema";
 import { costBasis, realizedProfit, type KRW } from "./money";
 import {
   dealCostFields,
   isAccount,
   isTxnWriteCategory,
+  isYmd,
   isYm,
   type Account,
   type DealRow,
@@ -87,6 +88,8 @@ export type DealJson = {
   sell_txn_id: string | null;
   extra_txn_id: string | null;
   notes: string | null;
+  product_tag_id: string | null;
+  product_tag: string | null;
   created_at: string;
   cost_basis: number;
   realized_profit: number | null;
@@ -96,7 +99,17 @@ export type DealFilters = {
   status?: string;
   ym?: string;
   q?: string;
+  date_basis?: DealDateBasis;
+  from?: string;
+  to?: string;
 };
+
+export const DEAL_DATE_BASES = ["purchased", "sold", "created", "activity"] as const;
+export type DealDateBasis = (typeof DEAL_DATE_BASES)[number];
+
+export function isDealDateBasis(value: unknown): value is DealDateBasis {
+  return typeof value === "string" && (DEAL_DATE_BASES as readonly string[]).includes(value);
+}
 
 export function monthBounds(ym: string): { start: string; next: string } {
   const [yearStr, monthStr] = ym.split("-");
@@ -110,7 +123,7 @@ export function monthBounds(ym: string): { start: string; next: string } {
   return { start, next };
 }
 
-export function serializeDeal(d: DealRow): DealJson {
+export function serializeDeal(d: DealRow, tagName: string | null = null): DealJson {
   const cost = dealCostFields(d);
   const realized =
     d.status === "sold" || d.status === "lost"
@@ -139,10 +152,22 @@ export function serializeDeal(d: DealRow): DealJson {
     sell_txn_id: d.sellTxnId,
     extra_txn_id: d.extraTxnId,
     notes: d.notes,
+    product_tag_id: d.productTagId,
+    product_tag: tagName,
     created_at: d.createdAt instanceof Date ? d.createdAt.toISOString() : String(d.createdAt),
     cost_basis: costBasis(cost),
     realized_profit: realized,
   };
+}
+
+async function loadTagNames(
+  conn: LedgerDb,
+  ids: Array<string | null | undefined>,
+): Promise<Map<string, string>> {
+  const uniq = [...new Set(ids.filter((id): id is string => typeof id === "string"))];
+  if (uniq.length === 0) return new Map();
+  const rows = await conn.select().from(tags).where(inArray(tags.id, uniq));
+  return new Map(rows.map((r) => [r.id, r.name]));
 }
 
 function resolveDb(db?: LedgerDb): LedgerDb {
@@ -167,18 +192,51 @@ export async function queryDeals(
       )!,
     );
   }
+  const dateBasis = filters.date_basis ?? "purchased";
+  const from = isYmd(filters.from) ? filters.from : undefined;
+  const to = isYmd(filters.to) ? filters.to : undefined;
+  if (from || to) {
+    const dateConds = [];
+    const addRange = (column: typeof deals.purchasedAt | typeof deals.soldAt) => {
+      const range = [];
+      if (from) range.push(gte(column, from));
+      if (to) range.push(sql`${column} <= ${to}`);
+      return and(...range)!;
+    };
+    if (dateBasis === "purchased" || dateBasis === "activity") {
+      dateConds.push(addRange(deals.purchasedAt));
+    }
+    if (dateBasis === "sold" || dateBasis === "activity") {
+      dateConds.push(addRange(deals.soldAt));
+    }
+    if (dateBasis === "created") {
+      const createdRange = [];
+      if (from) createdRange.push(sql`${deals.createdAt}::date >= ${from}`);
+      if (to) createdRange.push(sql`${deals.createdAt}::date <= ${to}`);
+      dateConds.push(and(...createdRange)!);
+    }
+    conds.push(dateConds.length === 1 ? dateConds[0]! : or(...dateConds)!);
+  }
   if (filters.q) {
     const escaped = filters.q.replace(/[%_\\]/g, "\\$&");
     conds.push(ilike(deals.title, `%${escaped}%`));
   }
 
+  const order =
+    dateBasis === "sold"
+      ? [desc(deals.soldAt), desc(deals.createdAt)]
+      : dateBasis === "created"
+        ? [desc(deals.createdAt)]
+        : [desc(deals.purchasedAt), desc(deals.createdAt)];
+
   const rows = await conn
     .select()
     .from(deals)
     .where(conds.length ? and(...conds) : undefined)
-    .orderBy(desc(deals.purchasedAt), desc(deals.createdAt));
+    .orderBy(...order);
 
-  const json = rows.map(serializeDeal);
+  const names = await loadTagNames(conn, rows.map((d) => d.productTagId));
+  const json = rows.map((d) => serializeDeal(d, d.productTagId ? (names.get(d.productTagId) ?? null) : null));
   let inventory_cost = 0;
   let realized_pnl = 0;
   const soldMonth = filters.ym ? monthBounds(filters.ym) : null;
@@ -203,7 +261,7 @@ export async function queryDeals(
 export async function queryDealById(
   id: string,
   db?: LedgerDb,
-): Promise<{ deal: DealJson; txns: TxnRow[] } | null> {
+): Promise<{ deal: DealJson; txns: TxnRow[]; tag_names: Record<string, string> } | null> {
   const conn = resolveDb(db);
   const rows = await conn.select().from(deals).where(eq(deals.id, id)).limit(1);
   const deal = rows[0];
@@ -219,7 +277,12 @@ export async function queryDealById(
     .from(txns)
     .where(instId ? or(eq(txns.dealId, id), eq(txns.installmentId, instId))! : eq(txns.dealId, id))
     .orderBy(txns.bookedAt);
-  return { deal: serializeDeal(deal), txns: linked };
+  const names = await loadTagNames(conn, [deal.productTagId, ...linked.map((t) => t.tagId)]);
+  return {
+    deal: serializeDeal(deal, deal.productTagId ? (names.get(deal.productTagId) ?? null) : null),
+    txns: linked,
+    tag_names: Object.fromEntries(names),
+  };
 }
 
 export type DashboardWidgets = {
@@ -326,6 +389,7 @@ export async function queryDashboardWidgets(
   const living_notes = budgetRows[0]?.notes ?? null;
 
   const recentRows = await conn.select().from(deals).orderBy(desc(deals.createdAt)).limit(10);
+  const recentNames = await loadTagNames(conn, recentRows.map((d) => d.productTagId));
 
   return {
     ym,
@@ -337,7 +401,9 @@ export async function queryDashboardWidgets(
     living_limit,
     living_notes,
     installment_due,
-    recent: recentRows.map(serializeDeal),
+    recent: recentRows.map((d) =>
+      serializeDeal(d, d.productTagId ? (recentNames.get(d.productTagId) ?? null) : null),
+    ),
   };
 }
 
@@ -352,6 +418,8 @@ export type TxnJson = {
   source: TxnRow["source"];
   review_status: TxnRow["reviewStatus"];
   memo: string | null;
+  tag_id: string | null;
+  tag: string | null;
   created_at: string;
   writable: boolean;
 };
@@ -372,7 +440,7 @@ export type TxnSums = {
   by_category: Record<string, KRW>;
 };
 
-export function serializeTxn(t: TxnRow): TxnJson {
+export function serializeTxn(t: TxnRow, tagName: string | null = null): TxnJson {
   return {
     id: t.id,
     booked_at: t.bookedAt,
@@ -384,6 +452,8 @@ export function serializeTxn(t: TxnRow): TxnJson {
     source: t.source,
     review_status: t.reviewStatus,
     memo: t.memo,
+    tag_id: t.tagId,
+    tag: tagName,
     created_at: t.createdAt instanceof Date ? t.createdAt.toISOString() : String(t.createdAt),
     writable: isTxnWriteCategory(t.category),
   };
@@ -442,8 +512,9 @@ export async function queryTxns(
     }
   }
 
+  const names = await loadTagNames(conn, rows.map((r) => r.tagId));
   return {
-    txns: rows.map(serializeTxn),
+    txns: rows.map((r) => serializeTxn(r, r.tagId ? (names.get(r.tagId) ?? null) : null)),
     sums: { net, outflow, inflow, living, by_account, by_category },
   };
 }

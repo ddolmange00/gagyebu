@@ -3,7 +3,10 @@ import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const INIT_SQL = readFileSync(resolve(__dirname, "../drizzle/0000_init.sql"), "utf8");
+const INIT_SQL = [
+  readFileSync(resolve(__dirname, "../drizzle/0000_init.sql"), "utf8"),
+  readFileSync(resolve(__dirname, "../drizzle/0001_tags_settings.sql"), "utf8"),
+].join("\n");
 
 type ApplyNote = {
   deferrableApplied: boolean;
@@ -90,7 +93,15 @@ describe("0000_init.sql on PGlite", () => {
     );
     const names = tables.rows.map((r) => r.table_name);
     expect(names).toEqual(
-      expect.arrayContaining(["deals", "installments", "txns", "import_batches", "month_budgets"]),
+      expect.arrayContaining([
+        "deals",
+        "installments",
+        "txns",
+        "import_batches",
+        "month_budgets",
+        "tags",
+        "settings",
+      ]),
     );
     expect(note.deferrableApplied).toBe(true);
     if (!note.pgcryptoApplied) {

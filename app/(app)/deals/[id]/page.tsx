@@ -7,8 +7,10 @@ import {
   queryDealById,
   STATUS_LABEL,
 } from "@/lib/deals-view";
+import { TagPicker } from "@/app/components/tag-picker";
 import { formatWon } from "@/lib/money";
 import { isUuid } from "@/lib/posting";
+import { listTags } from "@/lib/tags";
 import { todayKst } from "@/lib/ym";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +30,7 @@ export default async function DealDetailPage({
 
   const { deal, txns } = found;
   const { date } = todayKst();
+  const productTags = await listTags("product");
   const live = deal.status === "purchased" || deal.status === "listed";
   const editable = deal.status !== "cancelled";
 
@@ -61,7 +64,7 @@ export default async function DealDetailPage({
           </p>
         </article>
         <article className="widget">
-          <p className="label">손익</p>
+          <p className="label">수익금</p>
           <p className={`amount ${profitClass(deal.realized_profit)}`}>
             {deal.realized_profit == null ? "—" : formatWon(deal.realized_profit)}
           </p>
@@ -75,6 +78,13 @@ export default async function DealDetailPage({
       {editable ? (
         <form className="form-card" method="post" action={`/api/deals/${deal.id}`}>
           <h3>금액 수정</h3>
+          <TagPicker
+            tags={productTags.map((t) => ({ id: t.id, name: t.name }))}
+            selectedId={deal.product_tag_id ?? ""}
+            titleInputName="title"
+            label="상품 태그"
+            placeholder="에어팟 프로 2"
+          />
           <label>
             제목
             <input name="title" type="text" required defaultValue={deal.title} />
@@ -227,15 +237,15 @@ export default async function DealDetailPage({
       ) : null}
 
       <section className="form-card">
-        <h3>연결 전표</h3>
+        <h3>연결된 내역</h3>
         {txns.length === 0 ? (
-          <p className="empty-note">연결된 전표가 없습니다.</p>
+          <p className="empty-note">연결된 내역이 없습니다.</p>
         ) : (
           <div className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>장부일</th>
+                  <th>날짜</th>
                   <th>구분</th>
                   <th>계정</th>
                   <th className="num">금액</th>
@@ -264,7 +274,7 @@ export default async function DealDetailPage({
             </table>
           </div>
         )}
-        <p className="empty-note">전표는 읽기 전용입니다. 금액은 딜 명령으로만 바뀝니다.</p>
+        <p className="empty-note">이 줄은 여기서 못 바꿉니다. 금액은 위 딜 칸에서만 바뀝니다.</p>
       </section>
     </main>
   );

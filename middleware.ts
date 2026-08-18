@@ -5,7 +5,10 @@ function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/login" ||
     pathname === "/api/auth/login" ||
-    pathname === "/api/health"
+    pathname === "/api/health" ||
+    pathname === "/manifest.webmanifest" ||
+    pathname === "/manifest.json" ||
+    /\.(?:jpg|jpeg|png|svg|webp|ico)$/i.test(pathname)
   );
 }
 

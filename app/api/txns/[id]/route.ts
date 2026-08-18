@@ -33,7 +33,7 @@ async function mutate(req: NextRequest, ctx: Ctx, method: string) {
   const { id } = await ctx.params;
   let body: unknown = {};
   try {
-    if (!isUuid(id)) throw new PostingError("전표를 찾을 수 없습니다.", 404);
+    if (!isUuid(id)) throw new PostingError("내역을 찾을 수 없습니다.", 404);
     if (method !== "DELETE") {
       body = await readJsonOrForm(req);
     }

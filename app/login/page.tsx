@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { BrandLockup } from "@/app/components/brand";
 import { SESSION_COOKIE, verifySessionCookie } from "@/lib/auth";
 
 export default async function LoginPage({
@@ -17,8 +18,13 @@ export default async function LoginPage({
   return (
     <main className="login-wrap">
       <section className="login-card">
-        <img className="login-wordmark" src="/moni-p-wordmark.jpg" alt="모니 P" />
-        <p className="lead">쿠팡에서 사서 당근에 파는 개인 원장. 사이트 비밀번호로 들어갑니다.</p>
+        <div className="login-wordmark">
+          <BrandLockup size="lg" />
+          <p className="brand-sub">Money Private</p>
+        </div>
+        <p className="lead">
+          쿠팡에서 굴린 돈, 당근 수익, 생활비까지 한 장부에. 사이트 비밀번호로 들어갑니다.
+        </p>
         {error ? <p className="err">비밀번호가 올바르지 않습니다.</p> : null}
         <form method="post" action="/api/auth/login">
           <label htmlFor="password">비밀번호</label>

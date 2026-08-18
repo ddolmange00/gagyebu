@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getDb } from "./db/client";
 import * as schema from "./db/schema";
-import { deals, installments, monthBudgets, txns } from "./db/schema";
+import { deals, installments, monthBudgets, tags, txns } from "./db/schema";
 import { assertWon, costBasis, splitInstallment, type KRW } from "./money";
 import { installmentBookedAt, todayKst } from "./ym";
 
@@ -21,6 +21,8 @@ export type PurchaseInput = {
   extra_cost?: number;
   extra_account?: Account;
   notes?: string;
+  product_tag_id?: string | null;
+  product_tag?: string;
   payment:
     | { kind: "lump_sum"; account: Account }
     | {
@@ -51,6 +53,8 @@ export type AmountsPatch = {
   sell_price?: number;
   sell_fee?: number;
   months?: number;
+  product_tag_id?: string | null;
+  product_tag?: string;
 };
 
 export type PatchDealInput =
@@ -78,6 +82,8 @@ export type TxnWriteInput = {
   account: Account;
   category: TxnWriteCategory;
   memo?: string;
+  tag_id?: string | null;
+  tag?: string;
 };
 
 export type TxnPatchInput = {
@@ -88,6 +94,8 @@ export type TxnPatchInput = {
   category?: TxnWriteCategory;
   /** Original amount token so form strings can be coerced as outflow. */
   amountRaw?: unknown;
+  tag_id?: string | null;
+  tag?: string;
 };
 
 export type MonthBudgetInput = {
@@ -174,6 +182,40 @@ export function isAcceptImportCategory(v: unknown): v is AcceptImportCategory {
 
 export function isUuid(v: unknown): v is string {
   return typeof v === "string" && UUID_RE.test(v);
+}
+
+function parseOptionalTagName(raw: unknown): string | undefined {
+  if (raw == null || raw === "") return undefined;
+  if (typeof raw !== "string") throw new PostingError("태그 이름이 올바르지 않습니다.", 400);
+  const name = raw.trim();
+  if (!name) return undefined;
+  if (name.length > 40) throw new PostingError("태그는 40자 이하여야 합니다.", 400);
+  return name;
+}
+
+async function resolveTagRef(
+  tx: LedgerDb,
+  kind: "product" | "living",
+  ref: { tag_id?: string | null; tag?: string },
+): Promise<string | null | undefined> {
+  const name = parseOptionalTagName(ref.tag);
+  if (name) {
+    const existing = await tx
+      .select()
+      .from(tags)
+      .where(and(eq(tags.kind, kind), sql`lower(btrim(${tags.name})) = ${name.toLowerCase()}`))
+      .limit(1);
+    if (existing[0]) return existing[0].id;
+    const inserted = await tx.insert(tags).values({ kind, name }).returning();
+    return inserted[0]!.id;
+  }
+  if (ref.tag_id === undefined) return undefined;
+  if (ref.tag_id === null || ref.tag_id === "") return null;
+  if (!isUuid(ref.tag_id)) throw new PostingError("태그를 찾을 수 없습니다.", 404);
+  const rows = await tx.select().from(tags).where(eq(tags.id, ref.tag_id)).limit(1);
+  const row = rows[0];
+  if (!row || row.kind !== kind) throw new PostingError("태그를 찾을 수 없습니다.", 404);
+  return row.id;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -309,6 +351,12 @@ export function parsePurchaseInput(raw: unknown): PurchaseInput {
         })
       : { kind: "lump_sum", account };
 
+  const product_tag = parseOptionalTagName(raw.product_tag);
+  const product_tag_id =
+    raw.product_tag_id === undefined || raw.product_tag_id === ""
+      ? undefined
+      : String(raw.product_tag_id);
+
   return {
     title,
     source_channel: raw.source_channel,
@@ -319,6 +367,8 @@ export function parsePurchaseInput(raw: unknown): PurchaseInput {
     extra_account,
     notes,
     payment,
+    ...(product_tag !== undefined ? { product_tag } : {}),
+    ...(product_tag_id !== undefined ? { product_tag_id } : {}),
   };
 }
 
@@ -392,6 +442,13 @@ export function parsePatchDealInput(raw: unknown): PatchDealInput {
   }
   if (raw.months !== undefined && raw.months !== "") {
     patch.months = parseIntField(raw.months, "할부 개월");
+  }
+  if (raw.product_tag !== undefined) {
+    const name = parseOptionalTagName(raw.product_tag);
+    if (name) patch.product_tag = name;
+  }
+  if (raw.product_tag_id !== undefined) {
+    patch.product_tag_id = raw.product_tag_id === "" || raw.product_tag_id === null ? null : String(raw.product_tag_id);
   }
   return patch;
 }
@@ -512,6 +569,11 @@ export async function purchaseDeal(
     const dealId = randomUUID();
     const extraId = extra > 0 ? randomUUID() : null;
     const title = input.title.trim();
+    const productTagId =
+      (await resolveTagRef(tx, "product", {
+        tag_id: input.product_tag_id,
+        tag: input.product_tag,
+      })) ?? null;
 
     await tx.insert(deals).values({
       id: dealId,
@@ -524,6 +586,7 @@ export async function purchaseDeal(
       extraCost: extra,
       paymentMethod: installment ? "installment" : input.payment.account,
       notes: input.notes ?? null,
+      productTagId,
     });
 
     let buyId: string | null = null;
@@ -898,11 +961,17 @@ export async function updateDealAmounts(
       await tx.update(txns).set({ amount: net }).where(eq(txns.id, deal.sellTxnId));
     }
 
+    const nextTag = await resolveTagRef(tx, "product", {
+      tag_id: patch.product_tag_id,
+      tag: patch.product_tag,
+    });
+
     await tx
       .update(deals)
       .set({
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+        ...(nextTag !== undefined ? { productTagId: nextTag } : {}),
         costAmount: cost,
         shipInAmount: ship,
         extraCost: extra,
@@ -951,7 +1020,7 @@ export function dealCostBasis(d: DealRow): KRW {
 }
 
 function requireTxnUuid(id: string): string {
-  if (!isUuid(id)) throw new PostingError("전표를 찾을 수 없습니다.", 404);
+  if (!isUuid(id)) throw new PostingError("내역을 찾을 수 없습니다.", 404);
   return id;
 }
 
@@ -1005,12 +1074,17 @@ export function parseTxnWriteInput(raw: unknown): TxnWriteInput {
     throw new PostingError("계정이 올바르지 않습니다.", 400);
   }
   const memo = parseOptionalMemo(raw.memo);
+  const tag = parseOptionalTagName(raw.tag);
+  const tag_id =
+    raw.tag_id === undefined || raw.tag_id === "" ? undefined : String(raw.tag_id);
   return {
     booked_at: raw.booked_at,
     amount: coerceWriteAmount(raw.category, raw.amount),
     account: raw.account,
     category: raw.category,
     ...(memo !== undefined ? { memo } : {}),
+    ...(tag !== undefined ? { tag } : {}),
+    ...(tag_id !== undefined ? { tag_id } : {}),
   };
 }
 
@@ -1042,6 +1116,13 @@ export function parseTxnPatchInput(raw: unknown): TxnPatchInput {
   if (raw.memo !== undefined) {
     patch.memo = raw.memo === null || raw.memo === "" ? null : String(raw.memo);
   }
+  if (raw.tag !== undefined) {
+    const name = parseOptionalTagName(raw.tag);
+    if (name) patch.tag = name;
+  }
+  if (raw.tag_id !== undefined) {
+    patch.tag_id = raw.tag_id === "" || raw.tag_id === null ? null : String(raw.tag_id);
+  }
   return patch;
 }
 
@@ -1062,7 +1143,7 @@ export function parseMonthBudgetInput(raw: unknown): MonthBudgetInput {
 async function requireTxn(tx: LedgerDb, id: string): Promise<TxnRow> {
   const rows = await tx.select().from(txns).where(eq(txns.id, id)).limit(1);
   const row = rows[0];
-  if (!row) throw new PostingError("전표를 찾을 수 없습니다.", 404);
+  if (!row) throw new PostingError("내역을 찾을 수 없습니다.", 404);
   return row;
 }
 
@@ -1084,6 +1165,10 @@ export async function recordCashTxn(
   const amount = coerceWriteAmount(input.category, input.amount);
   const db = resolveDb(opts);
   const id = randomUUID();
+  const tagId =
+    input.category === "living"
+      ? ((await resolveTagRef(db, "living", { tag_id: input.tag_id, tag: input.tag })) ?? null)
+      : null;
   const inserted = await db
     .insert(txns)
     .values({
@@ -1095,6 +1180,7 @@ export async function recordCashTxn(
       source: "manual",
       reviewStatus: "posted",
       memo: input.memo?.trim() ? input.memo : null,
+      tagId,
     })
     .returning();
   return inserted[0]!;
@@ -1142,6 +1228,7 @@ export async function updateTxn(
       amount?: number;
       account?: Account;
       memo?: string | null;
+      tagId?: string | null;
     } = {};
     if (patch.booked_at !== undefined) {
       if (!isYmd(patch.booked_at)) throw new PostingError("장부일이 올바르지 않습니다.", 400);
@@ -1157,6 +1244,10 @@ export async function updateTxn(
     }
     if (patch.memo !== undefined) {
       next.memo = patch.memo === null || patch.memo === "" ? null : patch.memo;
+    }
+    if (category === "living" && (patch.tag !== undefined || patch.tag_id !== undefined)) {
+      const resolved = await resolveTagRef(tx, "living", { tag_id: patch.tag_id, tag: patch.tag });
+      if (resolved !== undefined) next.tagId = resolved;
     }
 
     if (Object.keys(next).length === 0) return row;

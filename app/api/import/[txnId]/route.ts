@@ -26,7 +26,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 async function remove(req: NextRequest, ctx: Ctx, method: string) {
   const { txnId } = await ctx.params;
   try {
-    if (!isUuid(txnId)) throw new PostingError("전표를 찾을 수 없습니다.", 404);
+    if (!isUuid(txnId)) throw new PostingError("내역을 찾을 수 없습니다.", 404);
     const body = method === "DELETE" ? {} : await readJsonOrForm(req);
     if (!wantsDelete(body, method)) {
       throw new PostingError("잘못된 요청입니다.", 400);

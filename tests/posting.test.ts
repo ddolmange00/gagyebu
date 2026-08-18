@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
@@ -25,38 +23,7 @@ import {
   type PurchaseInput,
 } from "../lib/posting";
 
-const INIT_SQL = readFileSync(resolve(__dirname, "../drizzle/0000_init.sql"), "utf8");
-
-function stripPgcrypto(sql: string): string {
-  return sql.replace(/CREATE EXTENSION IF NOT EXISTS pgcrypto;\s*/i, "");
-}
-
-function stripDeferrable(sql: string): string {
-  return sql.replace(/ DEFERRABLE INITIALLY DEFERRED/gi, "");
-}
-
-async function tryExec(sql: string): Promise<{ db: PGlite } | { error: string }> {
-  const db = new PGlite();
-  try {
-    await db.exec(sql);
-    return { db };
-  } catch (err) {
-    await db.close();
-    return { error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-async function applyInit(): Promise<PGlite> {
-  const full = await tryExec(INIT_SQL);
-  if ("db" in full) return full.db;
-  const noExt = await tryExec(stripPgcrypto(INIT_SQL));
-  if ("db" in noExt) return noExt.db;
-  const stripped = await tryExec(stripDeferrable(stripPgcrypto(INIT_SQL)));
-  if ("db" in stripped) return stripped.db;
-  throw new Error(
-    `failed to apply 0000_init.sql on PGlite: ${full.error} | ${noExt.error} | ${stripped.error}`,
-  );
-}
+import { applySchema, TRUNCATE_SQL } from "./apply-schema";
 
 const lump = (over: Partial<PurchaseInput> = {}): PurchaseInput => ({
   title: "에어팟",
@@ -106,7 +73,7 @@ describe("posting + deals API", () => {
   let db: LedgerDb;
 
   beforeAll(async () => {
-    pglite = await applyInit();
+    pglite = await applySchema();
     db = drizzle({ client: pglite, schema }) as unknown as LedgerDb;
   }, 30_000);
 
@@ -116,8 +83,7 @@ describe("posting + deals API", () => {
 
   beforeEach(async () => {
     await pglite.exec(
-      `TRUNCATE txns, installments, deals, import_batches, month_budgets
-       RESTART IDENTITY CASCADE`,
+      TRUNCATE_SQL,
     );
   });
 
@@ -288,8 +254,7 @@ describe("posting + deals API", () => {
     expect(beforeSched[0]?.remainingMonths).toBe(3);
 
     await pglite.exec(
-      `TRUNCATE txns, installments, deals, import_batches, month_budgets
-       RESTART IDENTITY CASCADE`,
+      TRUNCATE_SQL,
     );
 
     const onDue = await purchaseDeal(inst({ title: "on-due" }), {
@@ -500,6 +465,41 @@ describe("posting + deals API", () => {
     const sept = await queryDeals({ ym: "2026-09" }, db);
     expect(sept.deals).toHaveLength(1);
     expect(sept.totals.realized_pnl).toBe(27_000);
+  });
+
+  it("filters deals by explicit purchase or sale date", async () => {
+    const julyBuy = await purchaseDeal(
+      lump({ purchased_at: "2026-07-10", extra_cost: 0, title: "7월 매입 9월 판매" }),
+      { db },
+    );
+    await markSold(
+      julyBuy.id,
+      {
+        sold_at: "2026-09-05",
+        sell_price: 120_000,
+        sell_fee: 0,
+        sell_channel: "daangn",
+        account: "cash",
+      },
+      { db },
+    );
+    await purchaseDeal(
+      lump({ purchased_at: "2026-09-08", extra_cost: 0, title: "9월 매입" }),
+      { db },
+    );
+
+    const boughtInJuly = await queryDeals(
+      { date_basis: "purchased", from: "2026-07-01", to: "2026-07-31" },
+      db,
+    );
+    expect(boughtInJuly.deals.map((d) => d.title)).toEqual(["7월 매입 9월 판매"]);
+
+    const soldInSeptember = await queryDeals(
+      { status: "sold", date_basis: "sold", from: "2026-09-01", to: "2026-09-30" },
+      db,
+    );
+    expect(soldInSeptember.deals.map((d) => d.title)).toEqual(["7월 매입 9월 판매"]);
+    expect(soldInSeptember.totals.realized_pnl).toBe(27_000);
   });
 
   it("markListed / unlist change status only", async () => {

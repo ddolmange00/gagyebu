@@ -6,17 +6,22 @@ import {
   queryTxns,
   TXN_ACCOUNTS,
   TXN_CATEGORIES,
+  type TxnJson,
 } from "@/lib/deals-view";
+import { TagPicker } from "@/app/components/tag-picker";
+import { queryLivingByTag } from "@/lib/analytics";
 import { formatWon } from "@/lib/money";
-import { isAccount, isYm } from "@/lib/posting";
+import { isAccount, isUuid, isYm } from "@/lib/posting";
+import { listTags } from "@/lib/tags";
 import { todayKst } from "@/lib/ym";
+import { StackBars } from "@/app/components/spark-chart";
 
 export const dynamic = "force-dynamic";
 
 export default async function CashPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ym?: string; account?: string; category?: string; error?: string }>;
+  searchParams: Promise<{ ym?: string; account?: string; category?: string; error?: string; edit?: string }>;
 }) {
   const sp = await searchParams;
   const { date, ym: thisYm } = todayKst();
@@ -27,9 +32,11 @@ export default async function CashPage({
       ? sp.category
       : undefined;
 
-  const [w, { txns, sums }] = await Promise.all([
+  const [w, { txns, sums }, livingTags, livingBreakdown] = await Promise.all([
     queryDashboardWidgets(ym),
     queryTxns({ ym, account, category }),
+    listTags("living"),
+    queryLivingByTag(ym),
   ]);
 
   const remaining = w.living_limit == null ? null : w.living_limit - w.living;
@@ -43,44 +50,12 @@ export default async function CashPage({
   return (
     <main>
       <div className="dash-head">
-        <h2>{ym} 전표</h2>
+        <h2>{ym} 내역</h2>
         <Link className="ghost-btn" href="/">
-          대시보드
+          홈
         </Link>
       </div>
       {sp.error ? <p className="err">{sp.error}</p> : null}
-
-      <form className="filter-bar" method="get" action="/cash">
-        <label>
-          연월
-          <input name="ym" type="month" defaultValue={ym} />
-        </label>
-        <label>
-          계정
-          <select name="account" defaultValue={account ?? ""}>
-            <option value="">전체</option>
-            {TXN_ACCOUNTS.map((a) => (
-              <option key={a} value={a}>
-                {ACCOUNT_LABEL[a]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          구분
-          <select name="category" defaultValue={category ?? ""}>
-            <option value="">전체</option>
-            {TXN_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {CATEGORY_LABEL[c]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="ghost-btn" type="submit">
-          필터
-        </button>
-      </form>
 
       <section className="widget-grid">
         <article className="widget">
@@ -91,9 +66,9 @@ export default async function CashPage({
           <p className="hint">{livingHint}</p>
         </article>
         <article className="widget">
-          <p className="label">토스 체크 유출</p>
+          <p className="label">토스 체크 지출</p>
           <p className={`amount ${w.toss_outflow > 0 ? "neg" : ""}`}>{formatWon(w.toss_outflow)}</p>
-          <p className="hint">이번 달 토스 체크 posted 유출</p>
+          <p className="hint">이번 달 토스 체크에서 나간 돈</p>
         </article>
         {TXN_ACCOUNTS.map((a) => (
           <article className="widget" key={a}>
@@ -101,7 +76,7 @@ export default async function CashPage({
             <p className={`amount ${sums.by_account[a] < 0 ? "neg" : ""}`}>
               {formatWon(sums.by_account[a])}
             </p>
-            <p className="hint">필터된 전표 순액</p>
+            <p className="hint">지금 골라 본 합</p>
           </article>
         ))}
       </section>
@@ -133,18 +108,27 @@ export default async function CashPage({
         </div>
       </form>
 
+      <section className="panel">
+        <h3>생활비 태그</h3>
+        <StackBars
+          items={livingBreakdown.map((t) => ({ label: t.tag_name, value: t.amount }))}
+          total={w.living}
+        />
+      </section>
+
       <div className="cash-forms">
         <TxnWriteForm
           title="생활비"
           category="living"
           defaultDate={date}
-          amountHint="지출액. 양수를 넣으면 유출로 저장합니다."
+          amountHint="지출액. 양수를 넣으면 지출로 저장합니다."
+          livingTags={livingTags.map((t) => ({ id: t.id, name: t.name }))}
         />
         <TxnWriteForm
           title="카드 대금"
           category="card_bill"
           defaultDate={date}
-          amountHint="통장→카드사 인출. 양수를 넣으면 유출로 저장합니다."
+          amountHint="통장→카드사 인출. 양수를 넣으면 지출로 저장합니다."
         />
         <TxnWriteForm
           title="조정"
@@ -157,98 +141,73 @@ export default async function CashPage({
 
       <section className="recent-block">
         <div className="dash-head">
-          <h3>전표 목록</h3>
+          <h3>내역</h3>
           <p className="empty-note">
-            {txns.length}건 · 유출 {formatWon(sums.outflow)} · 유입 {formatWon(sums.inflow)}
+            {txns.length}건 · 나간 돈 {formatWon(sums.outflow)} · 들어온 돈 {formatWon(sums.inflow)}
           </p>
         </div>
         {txns.length === 0 ? (
-          <p className="empty-note">전표가 없습니다.</p>
+          <p className="empty-note">아직 적은 내역이 없습니다.</p>
         ) : (
           <div className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>장부일</th>
-                  <th>구분</th>
-                  <th>계정</th>
+                  <th>날짜</th>
+                  <th>종류</th>
+                  <th>어디서</th>
                   <th className="num">금액</th>
+                  <th>태그</th>
                   <th>메모</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
-                {txns.map((t) =>
-                  t.writable ? (
-                    <tr key={t.id}>
-                      <td>
-                        <form id={`edit-${t.id}`} method="post" action={`/api/txns/${t.id}`} hidden />
-                        <input
-                          form={`edit-${t.id}`}
-                          name="booked_at"
-                          type="date"
-                          required
-                          defaultValue={t.booked_at}
-                        />
-                      </td>
-                      <td>{CATEGORY_LABEL[t.category] ?? t.category}</td>
-                      <td>
-                        <select form={`edit-${t.id}`} name="account" defaultValue={t.account}>
-                          {TXN_ACCOUNTS.map((a) => (
-                            <option key={a} value={a}>
-                              {ACCOUNT_LABEL[a]}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="num">
-                        <input
-                          form={`edit-${t.id}`}
-                          name="amount"
-                          type="number"
-                          step={1}
-                          required
-                          defaultValue={t.amount}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          form={`edit-${t.id}`}
-                          name="memo"
-                          type="text"
-                          defaultValue={t.memo ?? ""}
-                        />
-                      </td>
-                      <td>
-                        <div className="row-actions">
-                          <button className="ghost-btn" form={`edit-${t.id}`} type="submit">
-                            저장
-                          </button>
-                          <form method="post" action={`/api/txns/${t.id}`}>
-                            <input type="hidden" name="action" value="delete" />
-                            <input type="hidden" name="booked_at" value={t.booked_at} />
-                            <button className="danger-btn" type="submit">
-                              삭제
-                            </button>
-                          </form>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    <tr key={t.id}>
-                      <td>{t.booked_at}</td>
-                      <td>{CATEGORY_LABEL[t.category] ?? t.category}</td>
-                      <td>{ACCOUNT_LABEL[t.account] ?? t.account}</td>
-                      <td className={`num ${t.amount < 0 ? "neg" : "pos"}`}>{formatWon(t.amount)}</td>
-                      <td>{t.memo ?? ""}</td>
-                      <td className="muted">딜/할부</td>
-                    </tr>
-                  ),
-                )}
+                {txns.map((t) => (
+                  <CashTxnRow
+                    key={t.id}
+                    txn={t}
+                    livingTags={livingTags.map((tag) => ({ id: tag.id, name: tag.name }))}
+                    editing={Boolean(sp.edit && isUuid(sp.edit) && sp.edit === t.id)}
+                    listHref={cashHref({ ym, account, category })}
+                    editHref={cashHref({ ym, account, category, edit: t.id })}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
         )}
+        <form className="filter-bar list-filter" method="get" action="/cash">
+          <label>
+            연월
+            <input name="ym" type="month" defaultValue={ym} />
+          </label>
+          <label>
+            어디서
+            <select name="account" defaultValue={account ?? ""}>
+              <option value="">전체</option>
+              {TXN_ACCOUNTS.map((a) => (
+                <option key={a} value={a}>
+                  {ACCOUNT_LABEL[a]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            종류
+            <select name="category" defaultValue={category ?? ""}>
+              <option value="">전체</option>
+              {TXN_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {CATEGORY_LABEL[c]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="ghost-btn" type="submit">
+            골라 보기
+          </button>
+        </form>
       </section>
     </main>
   );
@@ -260,23 +219,25 @@ function TxnWriteForm({
   defaultDate,
   amountHint,
   signed = false,
+  livingTags = [],
 }: {
   title: string;
   category: "living" | "card_bill" | "adjust";
   defaultDate: string;
   amountHint: string;
   signed?: boolean;
+  livingTags?: Array<{ id: string; name: string }>;
 }) {
   return (
     <form className="form-card compact" method="post" action="/api/txns">
       <h3>{title}</h3>
       <input type="hidden" name="category" value={category} />
       <label>
-        장부일
+        날짜
         <input name="booked_at" type="date" required defaultValue={defaultDate} />
       </label>
       <label>
-        계정
+        어디서
         <select name="account" defaultValue="toss_check">
           {TXN_ACCOUNTS.map((a) => (
             <option key={a} value={a}>
@@ -296,6 +257,15 @@ function TxnWriteForm({
           {...(signed ? {} : { min: 1 })}
         />
       </label>
+      {category === "living" ? (
+        <TagPicker
+          nameId="tag_id"
+          nameNew="tag"
+          tags={livingTags}
+          label="생활비 태그"
+          placeholder="식비, 교통…"
+        />
+      ) : null}
       <label>
         메모
         <input name="memo" type="text" />
@@ -307,5 +277,116 @@ function TxnWriteForm({
         </button>
       </div>
     </form>
+  );
+}
+
+function cashHref(opts: { ym: string; account?: string; category?: string; edit?: string }): string {
+  const p = new URLSearchParams();
+  p.set("ym", opts.ym);
+  if (opts.account) p.set("account", opts.account);
+  if (opts.category) p.set("category", opts.category);
+  if (opts.edit) p.set("edit", opts.edit);
+  return `/cash?${p.toString()}`;
+}
+
+function CashTxnRow({
+  txn,
+  livingTags,
+  editing,
+  listHref,
+  editHref,
+}: {
+  txn: TxnJson;
+  livingTags: Array<{ id: string; name: string }>;
+  editing: boolean;
+  listHref: string;
+  editHref: string;
+}) {
+  if (!txn.writable) {
+    return (
+      <tr>
+        <td>{txn.booked_at}</td>
+        <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
+        <td>{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
+        <td className={`num ${txn.amount < 0 ? "neg" : "pos"}`}>{formatWon(txn.amount)}</td>
+        <td>{txn.tag ? <span className="pill">{txn.tag}</span> : "—"}</td>
+        <td>{txn.memo ?? ""}</td>
+        <td className="muted">매수·할부</td>
+      </tr>
+    );
+  }
+
+  if (!editing) {
+    return (
+      <tr>
+        <td>{txn.booked_at}</td>
+        <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
+        <td>{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
+        <td className={`num ${txn.amount < 0 ? "neg" : "pos"}`}>{formatWon(txn.amount)}</td>
+        <td>{txn.tag ? <span className="pill">{txn.tag}</span> : "—"}</td>
+        <td>{txn.memo ?? ""}</td>
+        <td>
+          <Link className="ghost-btn" href={editHref}>
+            수정
+          </Link>
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <tr>
+      <td>
+        <form id={`edit-${txn.id}`} method="post" action={`/api/txns/${txn.id}`} hidden />
+        <input form={`edit-${txn.id}`} name="booked_at" type="date" required defaultValue={txn.booked_at} />
+      </td>
+      <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
+      <td>
+        <select form={`edit-${txn.id}`} name="account" defaultValue={txn.account}>
+          {TXN_ACCOUNTS.map((a) => (
+            <option key={a} value={a}>
+              {ACCOUNT_LABEL[a]}
+            </option>
+          ))}
+        </select>
+      </td>
+      <td className="num">
+        <input form={`edit-${txn.id}`} name="amount" type="number" step={1} required defaultValue={txn.amount} />
+      </td>
+      <td>
+        {txn.category === "living" ? (
+          <select form={`edit-${txn.id}`} name="tag_id" defaultValue={txn.tag_id ?? ""}>
+            <option value="">없음</option>
+            {livingTags.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          txn.tag ?? "—"
+        )}
+      </td>
+      <td>
+        <input form={`edit-${txn.id}`} name="memo" type="text" defaultValue={txn.memo ?? ""} />
+      </td>
+      <td>
+        <div className="row-actions">
+          <button className="primary-btn" form={`edit-${txn.id}`} type="submit">
+            저장
+          </button>
+          <Link className="ghost-btn" href={listHref}>
+            닫기
+          </Link>
+          <form method="post" action={`/api/txns/${txn.id}`}>
+            <input type="hidden" name="action" value="delete" />
+            <input type="hidden" name="booked_at" value={txn.booked_at} />
+            <button className="danger-btn" type="submit">
+              삭제
+            </button>
+          </form>
+        </div>
+      </td>
+    </tr>
   );
 }

@@ -48,6 +48,7 @@ export const txnCategory = pgEnum("txn_category", [
 ]);
 export const txnSource = pgEnum("txn_source", ["manual", "csv", "codef"]);
 export const reviewStatus = pgEnum("review_status", ["posted", "inbox"]);
+export const tagKind = pgEnum("tag_kind", ["product", "living"]);
 
 export const deals = pgTable(
   "deals",
@@ -69,6 +70,7 @@ export const deals = pgTable(
     sellTxnId: uuid("sell_txn_id").unique(),
     extraTxnId: uuid("extra_txn_id").unique(),
     notes: text("notes"),
+    productTagId: uuid("product_tag_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -89,6 +91,7 @@ export const deals = pgTable(
     index("deals_status_idx").on(t.status),
     index("deals_purchased_at_idx").on(t.purchasedAt),
     index("deals_sold_at_idx").on(t.soldAt),
+    index("deals_product_tag_idx").on(t.productTagId),
   ],
 );
 
@@ -152,6 +155,7 @@ export const txns = pgTable(
     reviewStatus: reviewStatus("review_status").notNull().default("posted"),
     importBatchId: uuid("import_batch_id").references(() => importBatches.id),
     memo: text("memo"),
+    tagId: uuid("tag_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -171,6 +175,7 @@ export const txns = pgTable(
     uniqueIndex("txns_installment_booked_uidx")
       .on(t.installmentId, t.bookedAt)
       .where(sql`${t.installmentId} IS NOT NULL`),
+    index("txns_tag_idx").on(t.tagId),
   ],
 );
 
@@ -186,3 +191,25 @@ export const monthBudgets = pgTable(
     check("month_budgets_living_limit_chk", sql`${t.livingLimit} >= 0`),
   ],
 );
+
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: tagKind("kind").notNull(),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "tags_name_len_chk",
+      sql`char_length(btrim(${t.name})) >= 1 AND char_length(${t.name}) <= 40`,
+    ),
+    uniqueIndex("tags_kind_name_uidx").on(t.kind, sql`lower(btrim(${t.name}))`),
+  ],
+);
+
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});

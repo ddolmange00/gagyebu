@@ -29,7 +29,7 @@ export default async function ImportPage({
       <div className="dash-head">
         <h2>임포트</h2>
         <Link className="ghost-btn" href="/cash">
-          전표
+          내역
         </Link>
       </div>
       {sp.error ? <p className="err">{sp.error}</p> : null}

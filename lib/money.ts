@@ -59,3 +59,26 @@ export function formatWon(n: KRW): string {
   const body = Math.abs(amount).toLocaleString("ko-KR");
   return amount < 0 ? `\u2212${body}원` : `${body}원`;
 }
+
+/** One decimal, minus sign, or em dash when previous period is zero. */
+export function formatPct(n: number | null): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  const body = Math.abs(n).toFixed(1);
+  if (n > 0) return `+${body}%`;
+  if (n < 0) return `\u2212${body}%`;
+  return "0.0%";
+}
+
+/** Whole percentages for weekly summaries where fractional precision adds noise. */
+export function formatPctWhole(n: number | null): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  const body = Math.abs(Math.round(n)).toLocaleString("ko-KR");
+  if (n > 0) return `+${body}%`;
+  if (n < 0) return `\u2212${body}%`;
+  return "0%";
+}
+
+export function changePct(current: number, previous: number): number | null {
+  if (previous === 0) return null;
+  return ((current - previous) / Math.abs(previous)) * 100;
+}
