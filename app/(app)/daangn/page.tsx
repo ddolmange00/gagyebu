@@ -11,7 +11,7 @@ import { todayKst } from "@/lib/ym";
 
 export const dynamic = "force-dynamic";
 
-function TagTable({ rows, empty }: { rows: TagPerf[]; empty: string }) {
+function TagTable({ rows, empty, wholePct = false }: { rows: TagPerf[]; empty: string; wholePct?: boolean }) {
   if (rows.length === 0) return <p className="empty-note">{empty}</p>;
   const ranked = [...rows].sort((a, b) => {
     const am = a.margin_pct ?? -Infinity;
@@ -38,7 +38,7 @@ function TagTable({ rows, empty }: { rows: TagPerf[]; empty: string }) {
               <td className="num" data-label="판매">{t.units}건</td>
               <td className="num" data-label="매출">{formatWon(t.revenue)}</td>
               <td className={`num ${t.profit < 0 ? "neg" : "pos"}`} data-label="순수익">{formatWon(t.profit)}</td>
-              <td className="num" data-label="마진">{formatPct(t.margin_pct)}</td>
+              <td className="num" data-label="마진">{wholePct ? formatPctWhole(t.margin_pct) : formatPct(t.margin_pct)}</td>
               <td className="num" data-label="평균 보유">{t.hold_days_avg == null ? "—" : `${Math.round(t.hold_days_avg)}일`}</td>
             </tr>
           ))}
@@ -104,13 +104,13 @@ export default async function DaangnPage() {
       </section>
 
       <section className="panel">
-        <h3>주별 수익금</h3>
+        <h3>주차별 순수익</h3>
         <SparkArea points={series} />
       </section>
 
       <section className="panel">
         <h3>이번 주 · 태그별</h3>
-        <TagTable rows={dash.by_tag_week} empty="이번 주 판매가 없습니다." />
+        <TagTable rows={dash.by_tag_week} empty="이번 주 판매가 없습니다." wholePct />
       </section>
       <section className="panel">
         <h3>이번 달 · 태그별</h3>

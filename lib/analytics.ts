@@ -75,8 +75,11 @@ function mdLabel(ymd: string): string {
   return `${Number(ymd.slice(5, 7))}.${Number(ymd.slice(8, 10))}`;
 }
 
-function weekLabel(start: string): string {
-  return `${mdLabel(start)}주`;
+export function weekLabel(start: string): string {
+  const month = Number(start.slice(5, 7));
+  const day = Number(start.slice(8, 10));
+  const weekOfMonth = Math.floor((day - 1) / 7) + 1;
+  return `${month}월 ${weekOfMonth}주차`;
 }
 
 function bucketKey(ymd: string, grain: Grain): string {
@@ -598,5 +601,4 @@ export async function queryMonthCompare(
     daangn_inflow: pack(iCur, iPrev),
   };
 }
-
 

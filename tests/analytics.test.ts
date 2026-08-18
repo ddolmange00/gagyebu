@@ -7,6 +7,7 @@ import {
   queryDaangnDashboard,
   queryLivingByTag,
   setOpeningCash,
+  weekLabel,
 } from "../lib/analytics";
 import * as schema from "../lib/db/schema";
 import { changePct, formatPct, formatPctWhole } from "../lib/money";
@@ -166,5 +167,7 @@ describe("changePct / week start", () => {
   it("ISO week starts Monday", () => {
     expect(startOfIsoWeek("2026-08-16")).toBe("2026-08-10");
     expect(startOfIsoWeek("2026-08-10")).toBe("2026-08-10");
+    expect(weekLabel("2026-08-03")).toBe("8월 1주차");
+    expect(weekLabel("2026-08-31")).toBe("8월 5주차");
   });
 });
