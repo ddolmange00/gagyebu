@@ -14,7 +14,8 @@ import { formatWon } from "@/lib/money";
 import { isAccount, isUuid, isYm } from "@/lib/posting";
 import { listTags } from "@/lib/tags";
 import { todayKst } from "@/lib/ym";
-import { StackBars } from "@/app/components/spark-chart";
+import { DonutChart } from "@/app/components/spark-chart";
+import { CASH_LEDGER_ANCHOR, cashLocation, cashTxnAnchor, LIVING_BUDGET_ANCHOR } from "@/lib/cash-navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -81,7 +82,7 @@ export default async function CashPage({
         ))}
       </section>
 
-      <form className="form-card" method="post" action={`/api/budgets/${ym}`}>
+      <form className="form-card" id={LIVING_BUDGET_ANCHOR} method="post" action={`/api/budgets/${ym}`}>
         <h3>월 생활비 한도</h3>
         <div className="form-row">
           <label>
@@ -109,8 +110,9 @@ export default async function CashPage({
       </form>
 
       <section className="panel">
-        <h3>생활비 태그</h3>
-        <StackBars
+        <h3>생활비 태그 비중</h3>
+        <p className="chart-sub">{ym} 전체 생활비에서 각 태그가 차지한 비율</p>
+        <DonutChart
           items={livingBreakdown.map((t) => ({ label: t.tag_name, value: t.amount }))}
           total={w.living}
         />
@@ -139,7 +141,7 @@ export default async function CashPage({
         />
       </div>
 
-      <section className="recent-block">
+      <section className="recent-block" id={CASH_LEDGER_ANCHOR}>
         <div className="dash-head">
           <h3>내역</h3>
           <p className="empty-note">
@@ -169,8 +171,8 @@ export default async function CashPage({
                     txn={t}
                     livingTags={livingTags.map((tag) => ({ id: tag.id, name: tag.name }))}
                     editing={Boolean(sp.edit && isUuid(sp.edit) && sp.edit === t.id)}
-                    listHref={cashHref({ ym, account, category })}
-                    editHref={cashHref({ ym, account, category, edit: t.id })}
+                    listHref={cashLocation({ ym, account, category, anchor: cashTxnAnchor(t.id) })}
+                    editHref={cashLocation({ ym, account, category, edit: t.id, anchor: cashTxnAnchor(t.id) })}
                   />
                 ))}
               </tbody>
@@ -280,15 +282,6 @@ function TxnWriteForm({
   );
 }
 
-function cashHref(opts: { ym: string; account?: string; category?: string; edit?: string }): string {
-  const p = new URLSearchParams();
-  p.set("ym", opts.ym);
-  if (opts.account) p.set("account", opts.account);
-  if (opts.category) p.set("category", opts.category);
-  if (opts.edit) p.set("edit", opts.edit);
-  return `/cash?${p.toString()}`;
-}
-
 function CashTxnRow({
   txn,
   livingTags,
@@ -304,7 +297,7 @@ function CashTxnRow({
 }) {
   if (!txn.writable) {
     return (
-      <tr>
+      <tr id={cashTxnAnchor(txn.id)}>
         <td>{txn.booked_at}</td>
         <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
         <td>{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
@@ -318,7 +311,7 @@ function CashTxnRow({
 
   if (!editing) {
     return (
-      <tr>
+      <tr id={cashTxnAnchor(txn.id)}>
         <td>{txn.booked_at}</td>
         <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
         <td>{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
@@ -335,7 +328,7 @@ function CashTxnRow({
   }
 
   return (
-    <tr>
+    <tr id={cashTxnAnchor(txn.id)}>
       <td>
         <form id={`edit-${txn.id}`} method="post" action={`/api/txns/${txn.id}`} hidden />
         <input form={`edit-${txn.id}`} name="booked_at" type="date" required defaultValue={txn.booked_at} />

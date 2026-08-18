@@ -5,6 +5,7 @@ import {
   queryAssetSeries,
   queryDaangnChangeRates,
   queryDaangnDashboard,
+  queryDaangnPerformanceSeries,
   queryLivingByTag,
   setOpeningCash,
   weekLabel,
@@ -104,6 +105,13 @@ describe("tags + daangn analytics + assets", () => {
     expect(change.day.previous).toBe(0);
     expect(change.day.pct).toBeNull();
     expect(change.week.current).toBe(44_000);
+
+    const performance = await queryDaangnPerformanceSeries("2026-08-16", "week", db);
+    const currentWeek = performance.find((point) => point.key === "2026-08-10");
+    expect(performance).toHaveLength(26);
+    expect(currentWeek?.pnl).toBe(44_000);
+    expect(currentWeek?.cost).toBe(186_000);
+    expect(currentWeek?.return_pct).toBeCloseTo((44_000 / 186_000) * 100, 5);
   });
 
   it("asset total stays flat on buy and rises by profit on daangn sell", async () => {

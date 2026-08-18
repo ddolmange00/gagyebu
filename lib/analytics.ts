@@ -21,6 +21,14 @@ export type SeriesPoint = {
   value: KRW;
 };
 
+export type PerformancePoint = {
+  key: string;
+  label: string;
+  pnl: KRW;
+  cost: KRW;
+  return_pct: number;
+};
+
 export type ChangeRate = {
   current: KRW;
   previous: KRW;
@@ -95,9 +103,9 @@ function bucketLabel(key: string, grain: Grain): string {
 }
 
 function rangeForGrain(asOf: string, grain: Grain): { from: string; to: string } {
-  if (grain === "day") return { from: addDaysYmd(asOf, -13), to: asOf };
-  if (grain === "week") return { from: addDaysYmd(startOfIsoWeek(asOf), -7 * 7), to: asOf };
-  return { from: `${addMonthsYm(asOf.slice(0, 7), -11)}-01`, to: asOf };
+  if (grain === "day") return { from: addDaysYmd(asOf, -59), to: asOf };
+  if (grain === "week") return { from: addDaysYmd(startOfIsoWeek(asOf), -25 * 7), to: asOf };
+  return { from: `${addMonthsYm(asOf.slice(0, 7), -23)}-01`, to: asOf };
 }
 
 export async function getOpeningCash(db?: LedgerDb): Promise<OpeningCash> {
@@ -196,11 +204,11 @@ export async function queryDaangnChangeRates(
   };
 }
 
-export async function queryDaangnProfitSeries(
+export async function queryDaangnPerformanceSeries(
   asOf: string,
   grain: Grain,
   db?: LedgerDb,
-): Promise<SeriesPoint[]> {
+): Promise<PerformancePoint[]> {
   const { from, to } = rangeForGrain(asOf, grain);
   const conn = resolveDb(db);
   const rows = await conn
@@ -215,26 +223,50 @@ export async function queryDaangnProfitSeries(
       ),
     );
 
-  const buckets = new Map<string, KRW>();
+  const buckets = new Map<string, { pnl: KRW; cost: KRW }>();
   if (grain === "day") {
-    for (const d of daysInclusive(from, to)) buckets.set(d, 0);
+    for (const d of daysInclusive(from, to)) buckets.set(d, { pnl: 0, cost: 0 });
   } else if (grain === "week") {
-    for (let k = startOfIsoWeek(from); k <= to; k = addDaysYmd(k, 7)) buckets.set(k, 0);
+    for (let k = startOfIsoWeek(from); k <= to; k = addDaysYmd(k, 7)) {
+      buckets.set(k, { pnl: 0, cost: 0 });
+    }
   } else {
     for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = addMonthsYm(ym, 1)) {
-      buckets.set(ym, 0);
+      buckets.set(ym, { pnl: 0, cost: 0 });
     }
   }
 
   for (const d of rows) {
     if (!d.soldAt) continue;
     const key = bucketKey(d.soldAt, grain);
-    buckets.set(key, (buckets.get(key) ?? 0) + dealProfit(d));
+    const bucket = buckets.get(key) ?? { pnl: 0, cost: 0 };
+    bucket.pnl += dealProfit(d);
+    bucket.cost += costBasis(dealCostFields(d));
+    buckets.set(key, bucket);
   }
 
   return [...buckets.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, value]) => ({ key, label: bucketLabel(key, grain), value }));
+    .map(([key, value]) => ({
+      key,
+      label: bucketLabel(key, grain),
+      pnl: value.pnl,
+      cost: value.cost,
+      return_pct: value.cost === 0 ? 0 : (value.pnl / value.cost) * 100,
+    }));
+}
+
+export async function queryDaangnProfitSeries(
+  asOf: string,
+  grain: Grain,
+  db?: LedgerDb,
+): Promise<SeriesPoint[]> {
+  const points = await queryDaangnPerformanceSeries(asOf, grain, db);
+  return points.map((point) => ({
+    key: point.key,
+    label: point.label,
+    value: point.pnl,
+  }));
 }
 
 function inventoryOn(dealsRows: DealRow[], date: string): KRW {
@@ -601,4 +633,3 @@ export async function queryMonthCompare(
     daangn_inflow: pack(iCur, iPrev),
   };
 }
-

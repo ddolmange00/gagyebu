@@ -3,7 +3,7 @@ import { SparkArea } from "@/app/components/spark-chart";
 import {
   queryDaangnChangeRates,
   queryDaangnDashboard,
-  queryDaangnProfitSeries,
+  queryDaangnPerformanceSeries,
   type TagPerf,
 } from "@/lib/analytics";
 import { formatPct, formatPctWhole, formatWon } from "@/lib/money";
@@ -50,10 +50,10 @@ function TagTable({ rows, empty, wholePct = false }: { rows: TagPerf[]; empty: s
 
 export default async function DaangnPage() {
   const { date } = todayKst();
-  const [dash, change, series] = await Promise.all([
+  const [dash, change, performance] = await Promise.all([
     queryDaangnDashboard(date),
     queryDaangnChangeRates(date),
-    queryDaangnProfitSeries(date, "week"),
+    queryDaangnPerformanceSeries(date, "week"),
   ]);
 
   return (
@@ -103,9 +103,31 @@ export default async function DaangnPage() {
         </article>
       </section>
 
-      <section className="panel">
-        <h3>주차별 순수익</h3>
-        <SparkArea points={series} />
+      <section className="split-2">
+        <article className="panel">
+          <h3>주차별 PnL</h3>
+          <p className="chart-sub">판매완료일 기준 순수익 · 최근 구간부터 표시</p>
+          <SparkArea
+            points={performance.map((point) => ({
+              key: point.key,
+              label: point.label,
+              value: point.pnl,
+            }))}
+          />
+        </article>
+        <article className="panel">
+          <h3>주차별 수익률</h3>
+          <p className="chart-sub">순수익 ÷ 판매상품 원가 · 정수 퍼센트</p>
+          <SparkArea
+            points={performance.map((point) => ({
+              key: point.key,
+              label: point.label,
+              value: point.return_pct,
+            }))}
+            tone="ink"
+            unit="percent"
+          />
+        </article>
       </section>
 
       <section className="panel">

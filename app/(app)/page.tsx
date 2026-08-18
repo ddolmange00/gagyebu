@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BudgetBar, SparkArea, StackBars } from "@/app/components/spark-chart";
+import { BudgetBar, DonutChart, SparkArea } from "@/app/components/spark-chart";
 import {
   queryAssetSeries,
   queryDaangnChangeRates,
@@ -164,7 +164,7 @@ export default async function DashboardPage({
             <h3>이번 달 생활비</h3>
             <Link href="/cash">내역</Link>
           </div>
-          <StackBars items={livingTags.map((t) => ({ label: t.tag_name, value: t.amount }))} total={w.living} />
+          <DonutChart items={livingTags.map((t) => ({ label: t.tag_name, value: t.amount }))} total={w.living} />
         </article>
         <article className="panel">
           <div className="dash-head">

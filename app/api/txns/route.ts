@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { queryTxns, serializeTxn, TXN_CATEGORIES } from "@/lib/deals-view";
+import { cashLocation, cashTxnAnchor } from "@/lib/cash-navigation";
 import { errorResponse, jsonOrRedirect, readJsonOrForm } from "@/lib/http";
 import {
   isAccount,
@@ -51,7 +52,12 @@ export async function POST(req: NextRequest) {
           ? await recordCardBill(rest)
           : await recordAdjust(rest);
     const ym = txn.bookedAt.slice(0, 7);
-    return jsonOrRedirect(req, { txn: serializeTxn(txn) }, `/cash?ym=${ym}`, 200);
+    return jsonOrRedirect(
+      req,
+      { txn: serializeTxn(txn) },
+      cashLocation({ ym, anchor: cashTxnAnchor(txn.id) }),
+      200,
+    );
   } catch (err) {
     return errorResponse(req, err, "/cash", { command: "recordCashTxn", route: "/api/txns" });
   }

@@ -178,6 +178,8 @@ textarea {
 }
 
 .app-main {
+  width: 100%;
+  min-width: 0;
   padding: 1rem 1rem calc(var(--tab-h) + var(--safe-b) + 1.35rem);
   max-width: 72rem;
   margin: 0 auto;
@@ -565,6 +567,7 @@ textarea {
   border-radius: var(--radius);
   padding: 1.05rem 1.1rem 1.15rem;
   box-shadow: var(--shadow);
+  min-width: 0;
 }
 
 .cash-forms {
@@ -686,8 +689,33 @@ textarea {
   margin-top: 0.35rem;
 }
 
-.spark {
+.chart-scroll {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent;
+  padding-bottom: 0.2rem;
+}
+
+.chart-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+.chart-scroll-hint {
+  margin: 0.2rem 0 0.1rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-align: right;
+}
+
+.spark {
+  max-width: none;
   height: auto;
   display: block;
 }
@@ -723,19 +751,93 @@ textarea {
   font-size: 0.75rem;
 }
 
-.stack-list {
-  list-style: none;
-  margin: 0.4rem 0 0;
-  padding: 0;
-  display: grid;
-  gap: 0.55rem;
+.chart-sub {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.76rem;
 }
 
-.stack-head {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.84rem;
-  margin-bottom: 0.2rem;
+.donut-layout {
+  display: grid;
+  grid-template-columns: minmax(9rem, 11rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+  margin-top: 0.65rem;
+}
+
+.donut {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.donut-track,
+.donut-segment {
+  fill: none;
+  stroke-width: 14;
+  transform: rotate(-90deg);
+  transform-origin: 60px 60px;
+}
+
+.donut-track {
+  stroke: var(--chip);
+}
+
+.donut-segment {
+  stroke-linecap: butt;
+}
+
+.donut-center-label {
+  fill: var(--muted);
+  font-size: 7px;
+}
+
+.donut-center-value {
+  fill: var(--ink);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.donut-legend {
+  list-style: none;
+  width: 100%;
+  max-width: 32rem;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.55rem;
+  justify-self: start;
+}
+
+.donut-legend li {
+  display: grid;
+  grid-template-columns: 0.65rem minmax(0, 1fr) auto auto;
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 0.78rem;
+}
+
+.donut-swatch {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+}
+
+.donut-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.donut-legend strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.donut-legend .num {
+  color: var(--muted);
+  font-size: 0.72rem;
 }
 
 .bar-track {
@@ -1127,6 +1229,10 @@ textarea {
   gap: 0.85rem;
 }
 
+.split-2 > * {
+  min-width: 0;
+}
+
 .note-callout {
   margin: 0.55rem 0 0;
   color: var(--muted);
@@ -1214,6 +1320,19 @@ textarea {
   .panel .widget-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .donut-layout {
+    grid-template-columns: minmax(8rem, 9.5rem) minmax(0, 1fr);
+    gap: 0.7rem;
+  }
+
+  .donut-legend li {
+    grid-template-columns: 0.55rem minmax(0, 1fr) auto;
+  }
+
+  .donut-legend .num {
+    grid-column: 2 / -1;
+  }
 }
 
 @media (min-width: 900px) {
@@ -1264,7 +1383,7 @@ textarea {
   }
 
   .split-2 {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .widget .amount {

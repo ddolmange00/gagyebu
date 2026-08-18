@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { serializeTxn } from "@/lib/deals-view";
+import { CASH_LEDGER_ANCHOR, cashLocation, cashTxnAnchor } from "@/lib/cash-navigation";
 import { errorResponse, jsonOrRedirect, readJsonOrForm } from "@/lib/http";
 import {
   deleteTxn,
@@ -22,11 +23,14 @@ function wantsDelete(body: unknown, method: string): boolean {
   return action === "delete" || action === "DELETE";
 }
 
-function cashFallback(body: unknown): string {
+function cashFallback(body: unknown, id?: string): string {
   if (isRecord(body) && typeof body.booked_at === "string" && body.booked_at.length >= 7) {
-    return `/cash?ym=${body.booked_at.slice(0, 7)}`;
+    return cashLocation({
+      ym: body.booked_at.slice(0, 7),
+      anchor: id ? cashTxnAnchor(id) : CASH_LEDGER_ANCHOR,
+    });
   }
-  return "/cash";
+  return cashLocation({ anchor: id ? cashTxnAnchor(id) : CASH_LEDGER_ANCHOR });
 }
 
 async function mutate(req: NextRequest, ctx: Ctx, method: string) {
@@ -39,13 +43,18 @@ async function mutate(req: NextRequest, ctx: Ctx, method: string) {
     }
     if (wantsDelete(body, method)) {
       await deleteTxn(id);
-      return jsonOrRedirect(req, { ok: true }, cashFallback(body));
+      const ym = isRecord(body) && typeof body.booked_at === "string" ? body.booked_at.slice(0, 7) : undefined;
+      return jsonOrRedirect(req, { ok: true }, cashLocation({ ym, anchor: CASH_LEDGER_ANCHOR }));
     }
     const patch = parseTxnPatchInput(body);
     const txn = await updateTxn(id, patch);
-    return jsonOrRedirect(req, { txn: serializeTxn(txn) }, `/cash?ym=${txn.bookedAt.slice(0, 7)}`);
+    return jsonOrRedirect(
+      req,
+      { txn: serializeTxn(txn) },
+      cashLocation({ ym: txn.bookedAt.slice(0, 7), anchor: cashTxnAnchor(txn.id) }),
+    );
   } catch (err) {
-    return errorResponse(req, err, cashFallback(body), {
+    return errorResponse(req, err, cashFallback(body, id), {
       command: wantsDelete(body, method) ? "deleteTxn" : "updateTxn",
       route: `/api/txns/${id}`,
     });
