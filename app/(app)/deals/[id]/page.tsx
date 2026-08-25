@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ConfirmSubmitButton } from "@/app/components/confirm-submit-button";
 import {
   ACCOUNT_LABEL,
   CATEGORY_LABEL,
@@ -43,7 +44,23 @@ export default async function DealDetailPage({
           </p>
           <h2>{deal.title}</h2>
         </div>
-        <span className={`pill pill-${deal.status}`}>{STATUS_LABEL[deal.status]}</span>
+        <div className="detail-head-actions">
+          {editable ? (
+            <Link className="ghost-btn" href="#deal-edit">
+              수정
+            </Link>
+          ) : null}
+          <form method="post" action={`/api/deals/${deal.id}`}>
+            <input type="hidden" name="action" value="delete" />
+            <ConfirmSubmitButton
+              className="danger-btn"
+              confirmMessage={`“${deal.title}” 상품과 연결된 장부 내역을 모두 삭제할까요?`}
+            >
+              삭제
+            </ConfirmSubmitButton>
+          </form>
+          <span className={`pill pill-${deal.status}`}>{STATUS_LABEL[deal.status]}</span>
+        </div>
       </div>
       {error ? <p className="err">{error}</p> : null}
 
@@ -76,8 +93,8 @@ export default async function DealDetailPage({
       </section>
 
       {editable ? (
-        <form className="form-card" method="post" action={`/api/deals/${deal.id}`}>
-          <h3>금액 수정</h3>
+        <form id="deal-edit" className="form-card anchor-target" method="post" action={`/api/deals/${deal.id}`}>
+          <h3>매입 정보 수정</h3>
           <TagPicker
             tags={productTags.map((t) => ({ id: t.id, name: t.name }))}
             selectedId={deal.product_tag_id ?? ""}

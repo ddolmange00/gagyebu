@@ -3,6 +3,7 @@ import { queryDealById, serializeDeal } from "@/lib/deals-view";
 import { errorResponse, jsonOrRedirect, readJsonOrForm } from "@/lib/http";
 import {
   applyDealPatch,
+  deleteDeal,
   isUuid,
   parsePatchDealInput,
   PostingError,
@@ -40,6 +41,16 @@ async function mutate(req: NextRequest, ctx: Ctx) {
   try {
     if (!isUuid(id)) throw new PostingError("딜을 찾을 수 없습니다.", 404);
     const body = await readJsonOrForm(req);
+    if (
+      typeof body === "object" &&
+      body !== null &&
+      !Array.isArray(body) &&
+      (body as Record<string, unknown>).action === "delete"
+    ) {
+      command = "deleteDeal";
+      await deleteDeal(id);
+      return jsonOrRedirect(req, { ok: true }, "/deals");
+    }
     const patch = parsePatchDealInput(body);
     command =
       patch.action === "list"
@@ -70,4 +81,19 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 
 export async function POST(req: NextRequest, ctx: Ctx) {
   return mutate(req, ctx);
+}
+
+export async function DELETE(req: NextRequest, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const fallback = isUuid(id) ? `/deals/${id}` : "/deals";
+  try {
+    if (!isUuid(id)) throw new PostingError("딜을 찾을 수 없습니다.", 404);
+    await deleteDeal(id);
+    return jsonOrRedirect(req, { ok: true }, "/deals");
+  } catch (err) {
+    return errorResponse(req, err, fallback, {
+      command: "deleteDeal",
+      route: `/api/deals/${id}`,
+    });
+  }
 }

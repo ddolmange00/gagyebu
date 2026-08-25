@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ConfirmSubmitButton } from "@/app/components/confirm-submit-button";
 import {
   ACCOUNT_LABEL,
   CHANNEL_LABEL,
@@ -129,6 +130,7 @@ export default async function DealsPage({
                 <th className="num">원가</th>
                 <th className="num">매출</th>
                 <th className="num">순수익</th>
+                <th className="deal-actions-head">관리</th>
               </tr>
             </thead>
             <tbody>
@@ -148,6 +150,24 @@ export default async function DealsPage({
                   <td className="num" data-label="매출">{d.status === "sold" ? formatWon(d.sell_price - d.sell_fee) : "—"}</td>
                   <td className={`num ${profitClass(d.realized_profit)}`} data-label="순수익">
                     {d.realized_profit == null ? "—" : formatWon(d.realized_profit)}
+                  </td>
+                  <td className="deal-actions-cell" data-label="관리">
+                    <div className="row-actions deal-row-actions">
+                      {d.status !== "cancelled" ? (
+                        <Link className="ghost-btn" href={`/deals/${d.id}#deal-edit`}>
+                          수정
+                        </Link>
+                      ) : null}
+                      <form method="post" action={`/api/deals/${d.id}`}>
+                        <input type="hidden" name="action" value="delete" />
+                        <ConfirmSubmitButton
+                          className="danger-btn"
+                          confirmMessage={`“${d.title}” 상품과 연결된 장부 내역을 모두 삭제할까요?`}
+                        >
+                          삭제
+                        </ConfirmSubmitButton>
+                      </form>
+                    </div>
                   </td>
                 </tr>
               ))}

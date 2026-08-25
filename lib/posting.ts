@@ -808,30 +808,7 @@ export async function cancelDeal(dealId: string, opts: PostingOpts = {}): Promis
       );
     }
 
-    // Null deal→txn FKs first so DELETE is legal even if DEFERRABLE is off; extra, then installment children before the schedule row, then buy/sell.
-    await tx
-      .update(deals)
-      .set({ buyTxnId: null, sellTxnId: null, extraTxnId: null })
-      .where(eq(deals.id, id));
-
-    await tx
-      .delete(txns)
-      .where(and(eq(txns.dealId, id), eq(txns.category, "flip_extra")));
-
-    const instRows = await tx
-      .select()
-      .from(installments)
-      .where(eq(installments.dealId, id))
-      .limit(1);
-    const inst = instRows[0];
-    if (inst) {
-      await tx.delete(txns).where(eq(txns.installmentId, inst.id));
-      await tx.delete(installments).where(eq(installments.id, inst.id));
-    }
-
-    await tx
-      .delete(txns)
-      .where(and(eq(txns.dealId, id), inArray(txns.category, ["flip_buy", "flip_sell"])));
+    await clearDealLedger(tx, id, false);
 
     const updated = await tx
       .update(deals)
@@ -839,6 +816,68 @@ export async function cancelDeal(dealId: string, opts: PostingOpts = {}): Promis
       .where(eq(deals.id, id))
       .returning();
     return updated[0]!;
+  });
+}
+
+async function clearDealLedger(
+  tx: LedgerDb,
+  dealId: string,
+  restoreImportedBuy: boolean,
+): Promise<void> {
+  // Null deal→txn FKs first so DELETE is legal even if DEFERRABLE is off; extra,
+  // installment children, schedule, then buy/sell.
+  await tx
+    .update(deals)
+    .set({ buyTxnId: null, sellTxnId: null, extraTxnId: null })
+    .where(eq(deals.id, dealId));
+
+  await tx
+    .delete(txns)
+    .where(and(eq(txns.dealId, dealId), eq(txns.category, "flip_extra")));
+
+  const instRows = await tx
+    .select({ id: installments.id })
+    .from(installments)
+    .where(eq(installments.dealId, dealId));
+  for (const inst of instRows) {
+    await tx.delete(txns).where(eq(txns.installmentId, inst.id));
+  }
+  await tx.delete(installments).where(eq(installments.dealId, dealId));
+
+  if (restoreImportedBuy) {
+    await tx
+      .update(txns)
+      .set({
+        category: "unclassified",
+        reviewStatus: "inbox",
+        dealId: null,
+        installmentId: null,
+      })
+      .where(
+        and(
+          eq(txns.dealId, dealId),
+          eq(txns.category, "flip_buy"),
+          inArray(txns.source, ["csv", "codef"]),
+        ),
+      );
+  }
+
+  await tx
+    .delete(txns)
+    .where(and(eq(txns.dealId, dealId), inArray(txns.category, ["flip_buy", "flip_sell"])));
+}
+
+/**
+ * Permanently removes a mistaken deal and its generated ledger rows.
+ * Imported buy rows are source records, so they return to the inbox instead of being erased.
+ */
+export async function deleteDeal(dealId: string, opts: PostingOpts = {}): Promise<void> {
+  const id = requireUuid(dealId);
+  const db = resolveDb(opts);
+  await db.transaction(async (tx) => {
+    await requireDeal(tx, id);
+    await clearDealLedger(tx, id, true);
+    await tx.delete(deals).where(eq(deals.id, id));
   });
 }
 

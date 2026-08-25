@@ -327,6 +327,7 @@ export function splitInstallment(principal: KRW, months: number): KRW[] {
 | `markLost` | `sold_at`에 손실일, sell_price=0 | 매도 전표 없음 | 실현 = −costBasis |
 | `cancelDeal` | `cancelled` | 규약 순서대로 전표·할부 행 DELETE. 0원 없음 | 해당 deal_id 전표 0건, 전표 합 0 |
 | `updateDealAmounts` | 원가·배송·매가·extra | 일시불: 같은 buy/sell/extra id. 할부: principal+월 전표 재분할(같은 id). `months` 변경 거부 | 새 전표 INSERT 금지(extra 0→DELETE는 예외) |
+| `deleteDeal` | 오등록 딜 완전 삭제 | 딜 FK NULL → 수동 extra/할부/buy/sell 전표 → 할부 행 → 딜 삭제. CSV/CODEF 매수 행은 삭제하지 않고 `unclassified` inbox로 복원 | 딜·생성 전표 0건, 임포트 원본 보존 |
 | `recordLiving` / `recordCardBill` / `recordAdjust` | 없음 | `TxnWriteInput` INSERT | 한도 대비는 조회 시 계산 |
 | `updateTxn` / `deleteTxn` | 없음 | 생활비·카드대금·조정만 같은 id UPDATE 또는 DELETE | 플립/할부 전표는 딜 명령으로만 |
 | `setMonthBudget` | 없음 | `month_budgets` upsert | ym PK |
@@ -454,6 +455,7 @@ greenfield이므로 Before는 없다. After는 App Router Route Handler + 서버
 | GET | `/api/deals?status=&ym=&q=` | — | `{ deals, totals }` |
 | POST | `/api/deals` | `PurchaseInput` | `{ deal }` |
 | PATCH | `/api/deals/:id` | 부분 수정 또는 `{ action: 'list'\|'unlist'\|'sell'\|'lose'\|'cancel', ... }` | `{ deal }` |
+| DELETE | `/api/deals/:id` | 없음. HTML 폼은 `POST { action: 'delete' }`도 허용 | `{ ok: true }` |
 | GET | `/api/txns?ym=&account=&category=` | — | `{ txns, sums }` |
 | POST | `/api/txns` | `TxnWriteInput` (living/card_bill/adjust만). 플립·할부·unclassified 거부 | `{ txn }` |
 | PATCH | `/api/txns/:id` | 같은 카테고리 금액·날짜·메모. 플립/할부 거부 | `{ txn }` |

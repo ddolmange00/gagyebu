@@ -5,12 +5,14 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as postDeals } from "../app/api/deals/route";
 import * as schema from "../lib/db/schema";
-import { installments, txns } from "../lib/db/schema";
+import { deals, installments, txns } from "../lib/db/schema";
 import { queryDashboardWidgets, queryDeals, serializeDeal } from "../lib/deals-view";
 import { queryInstallments } from "../lib/installments-view";
 import { costBasis, realizedProfit } from "../lib/money";
 import {
   cancelDeal,
+  createDealFromImport,
+  deleteDeal,
   markListed,
   markLost,
   markSold,
@@ -465,6 +467,82 @@ describe("posting + deals API", () => {
     const sept = await queryDeals({ ym: "2026-09" }, db);
     expect(sept.deals).toHaveLength(1);
     expect(sept.totals.realized_pnl).toBe(27_000);
+  });
+
+  it("deleteDeal permanently removes a lump-sum deal and its ledger rows", async () => {
+    const deal = await purchaseDeal(lump(), { db });
+    await markSold(
+      deal.id,
+      {
+        sold_at: "2026-08-20",
+        sell_price: 120_000,
+        sell_fee: 1_000,
+        sell_channel: "daangn",
+        account: "cash",
+      },
+      { db },
+    );
+
+    await deleteDeal(deal.id, { db });
+
+    expect(await db.select().from(deals).where(eq(deals.id, deal.id))).toHaveLength(0);
+    expect(await db.select().from(txns).where(eq(txns.dealId, deal.id))).toHaveLength(0);
+  });
+
+  it("deleteDeal removes installment schedules and monthly rows", async () => {
+    const deal = await purchaseDeal(inst({ extra_cost: 4_000 }), { db });
+    const schedule = await db.select().from(installments).where(eq(installments.dealId, deal.id));
+    expect(schedule).toHaveLength(1);
+
+    await deleteDeal(deal.id, { db });
+
+    expect(await db.select().from(deals).where(eq(deals.id, deal.id))).toHaveLength(0);
+    expect(await db.select().from(installments).where(eq(installments.dealId, deal.id))).toHaveLength(0);
+    expect(await db.select().from(txns).where(eq(txns.installmentId, schedule[0]!.id))).toHaveLength(0);
+  });
+
+  it("deleteDeal restores an imported buy row to the inbox", async () => {
+    const imported = await db
+      .insert(txns)
+      .values({
+        bookedAt: "2026-08-10",
+        amount: -93_000,
+        account: "toss_check",
+        category: "unclassified",
+        source: "csv",
+        externalId: "delete-deal-import",
+        reviewStatus: "inbox",
+      })
+      .returning();
+    const created = await createDealFromImport(
+      imported[0]!.id,
+      { title: "잘못 연결한 상품", source_channel: "coupang", ship_in_amount: 3_000 },
+      { db },
+    );
+
+    await deleteDeal(created.deal.id, { db });
+
+    const restored = await db.select().from(txns).where(eq(txns.id, imported[0]!.id));
+    expect(restored).toHaveLength(1);
+    expect(restored[0]).toMatchObject({
+      category: "unclassified",
+      reviewStatus: "inbox",
+      dealId: null,
+      amount: -93_000,
+      source: "csv",
+    });
+  });
+
+  it("deleteDeal rejects a missing deal without changing other rows", async () => {
+    const kept = await purchaseDeal(lump({ title: "keep" }), { db });
+
+    await expect(deleteDeal("00000000-0000-4000-8000-000000000000", { db })).rejects.toMatchObject({
+      name: "PostingError",
+      status: 404,
+    });
+
+    expect(await db.select().from(deals).where(eq(deals.id, kept.id))).toHaveLength(1);
+    expect(await db.select().from(txns).where(eq(txns.dealId, kept.id))).toHaveLength(2);
   });
 
   it("filters deals by explicit purchase or sale date", async () => {

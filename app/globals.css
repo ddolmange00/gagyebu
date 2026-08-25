@@ -467,6 +467,32 @@ textarea {
   cursor: pointer;
 }
 
+.detail-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.detail-head-actions form,
+.deal-row-actions form {
+  margin: 0;
+}
+
+.detail-head-actions .ghost-btn,
+.detail-head-actions .danger-btn,
+.deal-row-actions .ghost-btn,
+.deal-row-actions .danger-btn {
+  min-height: 2.25rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8rem;
+}
+
+.anchor-target {
+  scroll-margin-top: 5rem;
+}
+
 .table-wrap {
   overflow-x: auto;
   margin-top: 0.75rem;
@@ -582,6 +608,14 @@ textarea {
   gap: 0.35rem;
   justify-content: flex-end;
   align-items: center;
+}
+
+.deal-actions-head {
+  text-align: right;
+}
+
+.deal-row-actions {
+  white-space: nowrap;
 }
 
 .data-table input,
@@ -1301,6 +1335,20 @@ textarea {
     padding-bottom: 0.5rem;
     border-bottom: 1px solid var(--line);
     font-size: 0.98rem;
+  }
+
+  .responsive-table .deal-actions-cell {
+    grid-column: 1 / -1;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .responsive-table .deal-actions-cell::before {
+    display: none;
+  }
+
+  .deal-row-actions {
+    justify-content: flex-start;
   }
 
   .recent-table td:nth-child(2) {
