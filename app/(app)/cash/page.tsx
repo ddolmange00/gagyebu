@@ -15,6 +15,7 @@ import { isAccount, isUuid, isYm } from "@/lib/posting";
 import { listTags } from "@/lib/tags";
 import { todayKst } from "@/lib/ym";
 import { DonutChart } from "@/app/components/spark-chart";
+import { CashflowSummary } from "@/app/components/cashflow-summary";
 import { CASH_LEDGER_ANCHOR, cashLocation, cashTxnAnchor, LIVING_BUDGET_ANCHOR } from "@/lib/cash-navigation";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +36,7 @@ export default async function CashPage({
 
   const [w, { txns, sums }, livingTags, livingBreakdown] = await Promise.all([
     queryDashboardWidgets(ym),
-    queryTxns({ ym, account, category }),
+    queryTxns({ ym, account, category, review_status: "posted" }),
     listTags("living"),
     queryLivingByTag(ym),
   ]);
@@ -50,172 +51,119 @@ export default async function CashPage({
 
   return (
     <main>
-      <div className="dash-head">
-        <h2>{ym} 내역</h2>
-        <Link className="ghost-btn" href="/">
-          홈
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">{ym} · 확정 거래 기준</p>
+          <h2>현금 원장</h2>
+          <p className="page-sub">모든 계좌의 수입과 지출을 한 흐름으로 봅니다.</p>
+        </div>
+        <Link className="ghost-btn" href="/import">
+          미확정 내역 검토
         </Link>
       </div>
       {sp.error ? <p className="err">{sp.error}</p> : null}
 
-      <section className="widget-grid">
-        <article className="widget">
-          <p className="label">생활비/한도</p>
-          <p className={`amount ${w.living_limit != null && w.living > w.living_limit ? "neg" : ""}`}>
-            {formatWon(w.living)}
-          </p>
-          <p className="hint">{livingHint}</p>
-        </article>
-        <article className="widget">
-          <p className="label">토스 체크 지출</p>
-          <p className={`amount ${w.toss_outflow > 0 ? "neg" : ""}`}>{formatWon(w.toss_outflow)}</p>
-          <p className="hint">이번 달 토스 체크에서 나간 돈</p>
-        </article>
-        {TXN_ACCOUNTS.map((a) => (
-          <article className="widget" key={a}>
-            <p className="label">{ACCOUNT_LABEL[a]} 합</p>
-            <p className={`amount ${sums.by_account[a] < 0 ? "neg" : ""}`}>
-              {formatWon(sums.by_account[a])}
-            </p>
-            <p className="hint">지금 골라 본 합</p>
-          </article>
-        ))}
-      </section>
+      <CashflowSummary
+        inflow={w.total_inflow}
+        outflow={w.total_outflow}
+        net={w.net_cashflow}
+        profit={w.realized_pnl}
+        period={`${ym} 월간`}
+      />
 
-      <form className="form-card" id={LIVING_BUDGET_ANCHOR} method="post" action={`/api/budgets/${ym}`}>
-        <h3>월 생활비 한도</h3>
-        <div className="form-row">
-          <label>
-            한도 (원)
-            <input
-              name="living_limit"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              step={1}
-              required
-              defaultValue={w.living_limit ?? ""}
-            />
-          </label>
-          <label>
-            메모
-            <input name="notes" type="text" defaultValue={w.living_notes ?? ""} />
-          </label>
-        </div>
-        <div className="form-actions">
-          <button className="primary-btn" type="submit">
-            한도 저장
-          </button>
-        </div>
-      </form>
-
-      <section className="panel">
-        <h3>생활비 태그 비중</h3>
-        <p className="chart-sub">{ym} 전체 생활비에서 각 태그가 차지한 비율</p>
-        <DonutChart
-          items={livingBreakdown.map((t) => ({ label: t.tag_name, value: t.amount }))}
-          total={w.living}
-        />
-      </section>
-
-      <div className="cash-forms">
-        <TxnWriteForm
-          title="생활비"
-          category="living"
-          defaultDate={date}
-          amountHint="지출액. 양수를 넣으면 지출로 저장합니다."
-          livingTags={livingTags.map((t) => ({ id: t.id, name: t.name }))}
-        />
-        <TxnWriteForm
-          title="카드 대금"
-          category="card_bill"
-          defaultDate={date}
-          amountHint="통장→카드사 인출. 양수를 넣으면 지출로 저장합니다."
-        />
-        <TxnWriteForm
-          title="조정"
-          category="adjust"
-          defaultDate={date}
-          amountHint="부호 있는 원. 양수 유입, 음수 유출. 0 불가."
-          signed
-        />
-      </div>
-
-      <section className="recent-block" id={CASH_LEDGER_ANCHOR}>
-        <div className="dash-head">
-          <h3>내역</h3>
-          <p className="empty-note">
-            {txns.length}건 · 나간 돈 {formatWon(sums.outflow)} · 들어온 돈 {formatWon(sums.inflow)}
-          </p>
-        </div>
-        {txns.length === 0 ? (
-          <p className="empty-note">아직 적은 내역이 없습니다.</p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>날짜</th>
-                  <th>종류</th>
-                  <th>어디서</th>
-                  <th className="num">금액</th>
-                  <th>태그</th>
-                  <th>메모</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {txns.map((t) => (
-                  <CashTxnRow
-                    key={t.id}
-                    txn={t}
-                    livingTags={livingTags.map((tag) => ({ id: tag.id, name: tag.name }))}
-                    editing={Boolean(sp.edit && isUuid(sp.edit) && sp.edit === t.id)}
-                    listHref={cashLocation({ ym, account, category, anchor: cashTxnAnchor(t.id) })}
-                    editHref={cashLocation({ ym, account, category, edit: t.id, anchor: cashTxnAnchor(t.id) })}
-                  />
-                ))}
-              </tbody>
-            </table>
+      <div className="cash-workspace">
+        <section className="recent-block cash-ledger" id={CASH_LEDGER_ANCHOR}>
+          <div className="dash-head">
+            <div>
+              <h3>확정 내역</h3>
+              <p>{txns.length}건 · 수입 {formatWon(sums.inflow)} · 지출 {formatWon(sums.outflow)}</p>
+            </div>
           </div>
-        )}
-        <form className="filter-bar list-filter" method="get" action="/cash">
-          <label>
-            연월
-            <input name="ym" type="month" defaultValue={ym} />
-          </label>
-          <label>
-            어디서
-            <select name="account" defaultValue={account ?? ""}>
-              <option value="">전체</option>
-              {TXN_ACCOUNTS.map((a) => (
-                <option key={a} value={a}>
-                  {ACCOUNT_LABEL[a]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            종류
-            <select name="category" defaultValue={category ?? ""}>
-              <option value="">전체</option>
-              {TXN_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {CATEGORY_LABEL[c]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button className="ghost-btn" type="submit">
-            골라 보기
-          </button>
-        </form>
-      </section>
+          <form className="filter-card cash-filter" method="get" action="/cash">
+            <label>
+              연월
+              <input name="ym" type="month" defaultValue={ym} />
+            </label>
+            <label>
+              계정
+              <select name="account" defaultValue={account ?? ""}>
+                <option value="">전체</option>
+                {TXN_ACCOUNTS.map((a) => <option key={a} value={a}>{ACCOUNT_LABEL[a]}</option>)}
+              </select>
+            </label>
+            <label>
+              종류
+              <select name="category" defaultValue={category ?? ""}>
+                <option value="">전체</option>
+                {TXN_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+              </select>
+            </label>
+            <button className="ghost-btn" type="submit">내역 적용</button>
+          </form>
+          {txns.length === 0 ? (
+            <div className="empty-state">
+              <strong>조건에 맞는 확정 내역이 없습니다.</strong>
+              <p>필터를 바꾸거나 아래 빠른 기록에서 새 내역을 추가하십시오.</p>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table responsive-table cash-table">
+                <thead>
+                  <tr>
+                    <th>날짜</th><th>종류</th><th>계정</th><th className="num">금액</th><th>태그</th><th>메모</th><th>작업</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {txns.map((t) => (
+                    <CashTxnRow
+                      key={t.id}
+                      txn={t}
+                      livingTags={livingTags.map((tag) => ({ id: tag.id, name: tag.name }))}
+                      editing={Boolean(sp.edit && isUuid(sp.edit) && sp.edit === t.id)}
+                      listHref={cashLocation({ ym, account, category, anchor: cashTxnAnchor(t.id) })}
+                      editHref={cashLocation({ ym, account, category, edit: t.id, anchor: cashTxnAnchor(t.id) })}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <aside className="cash-side" aria-label="현금 원장 보조 작업">
+          <section className="cash-entry-panel">
+            <div className="dash-head">
+              <div><h3>빠른 기록</h3><p>자주 쓰는 내역을 바로 추가합니다.</p></div>
+            </div>
+            <div className="cash-forms">
+              <TxnWriteForm id="cash-living" title="생활비" category="living" defaultDate={date} amountHint="양수로 입력하면 지출로 저장합니다." livingTags={livingTags.map((t) => ({ id: t.id, name: t.name }))} />
+              <TxnWriteForm id="cash-card-bill" title="카드 대금" category="card_bill" defaultDate={date} amountHint="통장에서 카드사로 나간 금액입니다." />
+              <TxnWriteForm id="cash-adjust" title="조정" category="adjust" defaultDate={date} amountHint="양수는 수입, 음수는 지출입니다." signed />
+            </div>
+          </section>
+
+          <form className="form-card" id={LIVING_BUDGET_ANCHOR} method="post" action={`/api/budgets/${ym}`}>
+            <div><h3>생활비 한도</h3><p className="muted">{formatWon(w.living)} 사용 · {livingHint}</p></div>
+            <div className="form-row">
+              <label>한도 (원)<input name="living_limit" type="number" inputMode="numeric" min={0} step={1} required defaultValue={w.living_limit ?? ""} /></label>
+              <label>메모<input name="notes" type="text" defaultValue={w.living_notes ?? ""} /></label>
+            </div>
+            <div className="form-actions"><button className="primary-btn" type="submit">생활비 한도 저장</button></div>
+          </form>
+
+          <section className="panel cash-breakdown">
+            <h3>생활비 구성</h3>
+            <p className="chart-sub">{ym} 확정 생활비의 태그별 비율</p>
+            <DonutChart items={livingBreakdown.map((t) => ({ label: t.tag_name, value: t.amount }))} total={w.living} />
+          </section>
+        </aside>
+      </div>
     </main>
   );
 }
 
 function TxnWriteForm({
+  id,
   title,
   category,
   defaultDate,
@@ -223,6 +171,7 @@ function TxnWriteForm({
   signed = false,
   livingTags = [],
 }: {
+  id: string;
   title: string;
   category: "living" | "card_bill" | "adjust";
   defaultDate: string;
@@ -231,7 +180,7 @@ function TxnWriteForm({
   livingTags?: Array<{ id: string; name: string }>;
 }) {
   return (
-    <form className="form-card compact" method="post" action="/api/txns">
+    <form className="form-card compact anchor-target" id={id} method="post" action="/api/txns">
       <h3>{title}</h3>
       <input type="hidden" name="category" value={category} />
       <label>
@@ -275,7 +224,7 @@ function TxnWriteForm({
       <p className="muted">{amountHint}</p>
       <div className="form-actions">
         <button className="primary-btn" type="submit">
-          등록
+          {title} 등록
         </button>
       </div>
     </form>
@@ -298,13 +247,13 @@ function CashTxnRow({
   if (!txn.writable) {
     return (
       <tr id={cashTxnAnchor(txn.id)}>
-        <td>{txn.booked_at}</td>
-        <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
-        <td>{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
-        <td className={`num ${txn.amount < 0 ? "neg" : "pos"}`}>{formatWon(txn.amount)}</td>
-        <td>{txn.tag ? <span className="pill">{txn.tag}</span> : "—"}</td>
-        <td>{txn.memo ?? ""}</td>
-        <td className="muted">매수·할부</td>
+        <td data-label="날짜">{txn.booked_at}</td>
+        <td data-label="종류">{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
+        <td data-label="계정">{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
+        <td className={`num ${txn.amount < 0 ? "neg" : "pos"}`} data-label="금액">{formatWon(txn.amount)}</td>
+        <td data-label="태그">{txn.tag ? <span className="pill">{txn.tag}</span> : "—"}</td>
+        <td data-label="메모">{txn.memo ?? ""}</td>
+        <td className="muted deal-actions-cell" data-label="작업">상품·할부에서 관리</td>
       </tr>
     );
   }
@@ -312,13 +261,13 @@ function CashTxnRow({
   if (!editing) {
     return (
       <tr id={cashTxnAnchor(txn.id)}>
-        <td>{txn.booked_at}</td>
-        <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
-        <td>{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
-        <td className={`num ${txn.amount < 0 ? "neg" : "pos"}`}>{formatWon(txn.amount)}</td>
-        <td>{txn.tag ? <span className="pill">{txn.tag}</span> : "—"}</td>
-        <td>{txn.memo ?? ""}</td>
-        <td>
+        <td data-label="날짜">{txn.booked_at}</td>
+        <td data-label="종류">{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
+        <td data-label="계정">{ACCOUNT_LABEL[txn.account] ?? txn.account}</td>
+        <td className={`num ${txn.amount < 0 ? "neg" : "pos"}`} data-label="금액">{formatWon(txn.amount)}</td>
+        <td data-label="태그">{txn.tag ? <span className="pill">{txn.tag}</span> : "—"}</td>
+        <td data-label="메모">{txn.memo ?? ""}</td>
+        <td className="deal-actions-cell" data-label="작업">
           <Link className="ghost-btn" href={editHref}>
             수정
           </Link>
@@ -329,12 +278,12 @@ function CashTxnRow({
 
   return (
     <tr id={cashTxnAnchor(txn.id)}>
-      <td>
+      <td data-label="날짜">
         <form id={`edit-${txn.id}`} method="post" action={`/api/txns/${txn.id}`} hidden />
         <input form={`edit-${txn.id}`} name="booked_at" type="date" required defaultValue={txn.booked_at} />
       </td>
-      <td>{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
-      <td>
+      <td data-label="종류">{CATEGORY_LABEL[txn.category] ?? txn.category}</td>
+      <td data-label="계정">
         <select form={`edit-${txn.id}`} name="account" defaultValue={txn.account}>
           {TXN_ACCOUNTS.map((a) => (
             <option key={a} value={a}>
@@ -343,10 +292,10 @@ function CashTxnRow({
           ))}
         </select>
       </td>
-      <td className="num">
+      <td className="num" data-label="금액">
         <input form={`edit-${txn.id}`} name="amount" type="number" step={1} required defaultValue={txn.amount} />
       </td>
-      <td>
+      <td data-label="태그">
         {txn.category === "living" ? (
           <select form={`edit-${txn.id}`} name="tag_id" defaultValue={txn.tag_id ?? ""}>
             <option value="">없음</option>
@@ -360,10 +309,10 @@ function CashTxnRow({
           txn.tag ?? "—"
         )}
       </td>
-      <td>
+      <td data-label="메모">
         <input form={`edit-${txn.id}`} name="memo" type="text" defaultValue={txn.memo ?? ""} />
       </td>
-      <td>
+      <td className="deal-actions-cell" data-label="작업">
         <div className="row-actions">
           <button className="primary-btn" form={`edit-${txn.id}`} type="submit">
             저장

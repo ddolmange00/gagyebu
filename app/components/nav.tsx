@@ -2,26 +2,46 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 type IconName = "home" | "chart" | "box" | "plus" | "wallet" | "card" | "upload" | "settings" | "help";
 
-const TABS: ReadonlyArray<{ href: string; label: string; icon: IconName; action?: boolean }> = [
+const TABS: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
   { href: "/", label: "홈", icon: "home" },
   { href: "/deals", label: "상품", icon: "box" },
-  { href: "/deals/new", label: "매입", icon: "plus", action: true },
-  { href: "/cash", label: "자금", icon: "wallet" },
+  { href: "/cash", label: "현금", icon: "wallet" },
   { href: "/settings", label: "설정", icon: "settings" },
 ];
 
-const SIDE: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
-  { href: "/", label: "대시보드", icon: "home" },
-  { href: "/deals", label: "매입·판매", icon: "box" },
-  { href: "/daangn", label: "판매 분석", icon: "chart" },
-  { href: "/cash", label: "자금 내역", icon: "wallet" },
-  { href: "/installments", label: "할부 관리", icon: "card" },
-  { href: "/import", label: "자료 가져오기", icon: "upload" },
-  { href: "/settings", label: "설정", icon: "settings" },
-  { href: "/help", label: "사용 안내", icon: "help" },
+const SIDE_GROUPS: ReadonlyArray<{
+  label: string;
+  items: ReadonlyArray<{ href: string; label: string; icon: IconName }>;
+}> = [
+  {
+    label: "운영",
+    items: [
+      { href: "/", label: "오늘의 흐름", icon: "home" },
+      { href: "/deals", label: "상품", icon: "box" },
+      { href: "/daangn", label: "판매 분석", icon: "chart" },
+      { href: "/cash", label: "현금 원장", icon: "wallet" },
+    ],
+  },
+  {
+    label: "관리",
+    items: [
+      { href: "/installments", label: "할부", icon: "card" },
+      { href: "/import", label: "가져오기", icon: "upload" },
+      { href: "/settings", label: "설정", icon: "settings" },
+      { href: "/help", label: "사용 안내", icon: "help" },
+    ],
+  },
+];
+
+const QUICK_ACTIONS: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
+  { href: "/deals/new", label: "매입 등록", icon: "box" },
+  { href: "/cash#cash-living", label: "생활비", icon: "wallet" },
+  { href: "/cash#cash-card-bill", label: "카드대금", icon: "card" },
+  { href: "/import", label: "가져오기", icon: "upload" },
 ];
 
 function isActive(pathname: string, href: string): boolean {
@@ -34,12 +54,16 @@ export function SideNav() {
   const pathname = usePathname();
   return (
     <nav className="side-nav" aria-label="주요 메뉴">
-      <p className="side-nav-label">업무</p>
-      {SIDE.map((item) => (
-        <Link key={item.href} href={item.href} className={isActive(pathname, item.href) ? "nav-on" : undefined}>
-          <NavIcon name={item.icon} />
-          <span>{item.label}</span>
-        </Link>
+      {SIDE_GROUPS.map((group) => (
+        <div className="side-nav-group" key={group.label}>
+          <p className="side-nav-label">{group.label}</p>
+          {group.items.map((item) => (
+            <Link key={item.href} href={item.href} className={isActive(pathname, item.href) ? "nav-on" : undefined}>
+              <NavIcon name={item.icon} />
+              <span>{item.label}</span>
+            </Link>
+          ))}
+        </div>
       ))}
     </nav>
   );
@@ -49,17 +73,78 @@ export function TabBar() {
   const pathname = usePathname();
   return (
     <nav className="tab-bar" aria-label="하단 메뉴">
-      {TABS.map((item) => (
+      {TABS.slice(0, 2).map((item) => (
         <Link
           key={item.href}
           href={item.href}
-          className={`${isActive(pathname, item.href) ? "nav-on" : ""} ${item.action ? "tab-action" : ""}`.trim()}
+          className={isActive(pathname, item.href) ? "nav-on" : undefined}
         >
           <span className="tab-icon"><NavIcon name={item.icon} /></span>
           <span>{item.label}</span>
         </Link>
       ))}
+      <span className="tab-dial-space" aria-hidden="true" />
+      {TABS.slice(2).map((item) => (
+        <Link key={item.href} href={item.href} className={isActive(pathname, item.href) ? "nav-on" : undefined}>
+          <span className="tab-icon"><NavIcon name={item.icon} /></span>
+          <span>{item.label}</span>
+        </Link>
+      ))}
     </nav>
+  );
+}
+
+export function QuickActionMenu() {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => setOpen(false), [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const first = rootRef.current?.querySelector<HTMLAnchorElement>("[role='menuitem']");
+    first?.focus();
+    const closeOutside = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const closeEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeEscape);
+    };
+  }, [open]);
+
+  return (
+    <div className={`quick-dial ${open ? "is-open" : ""}`} ref={rootRef}>
+      <div className="quick-dial-menu" id="quick-actions" role="menu" aria-label="빠른 기록">
+        {QUICK_ACTIONS.map((item) => (
+          <Link key={item.href} href={item.href} role="menuitem" tabIndex={open ? 0 : -1} onClick={() => setOpen(false)}>
+            <span className="quick-action-icon"><NavIcon name={item.icon} /></span>
+            <span>{item.label}</span>
+          </Link>
+        ))}
+      </div>
+      <button
+        className="quick-dial-trigger"
+        type="button"
+        ref={triggerRef}
+        aria-label={open ? "빠른 기록 닫기" : "빠른 기록 열기"}
+        aria-expanded={open}
+        aria-controls="quick-actions"
+        aria-haspopup="menu"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <NavIcon name="plus" />
+      </button>
+    </div>
   );
 }
 

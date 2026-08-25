@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { BudgetBar, DonutChart, SparkArea } from "@/app/components/spark-chart";
+import { CashflowSummary } from "@/app/components/cashflow-summary";
 import {
   queryAssetSeries,
   queryDaangnChangeRates,
   queryDaangnDashboard,
   queryDaangnProfitSeries,
   queryLivingByTag,
-  queryMonthCompare,
   isGrain,
   type Grain,
 } from "@/lib/analytics";
@@ -24,13 +24,12 @@ export default async function DashboardPage({
   const { grain: grainRaw } = await searchParams;
   const grain: Grain = isGrain(grainRaw) ? grainRaw : "day";
   const { date, ym } = todayKst();
-  const [w, change, asset, profitSeries, livingTags, compare, daangn] = await Promise.all([
+  const [w, change, asset, profitSeries, livingTags, daangn] = await Promise.all([
     queryDashboardWidgets(ym),
     queryDaangnChangeRates(date),
     queryAssetSeries(date, grain),
     queryDaangnProfitSeries(date, grain === "month" ? "month" : grain),
     queryLivingByTag(ym),
-    queryMonthCompare(ym),
     queryDaangnDashboard(date),
   ]);
 
@@ -42,63 +41,56 @@ export default async function DashboardPage({
         ? `한도 ${formatWon(w.living_limit)}`
         : `한도 ${formatWon(w.living_limit)} · 초과`;
 
-  const widgets = [
-    {
-      label: "이번 달 순수익",
-      hint: `전월 대비 ${formatPct(compare.realized.pct)}`,
-      value: w.realized_pnl,
-      featured: true,
-    },
-    { label: "보유 재고", hint: "현재 보유 상품 원가", value: w.inventory_cost },
-    {
-      label: "판매 입금",
-      hint: `전월 대비 ${formatPct(compare.daangn_inflow.pct)}`,
-      value: w.daangn_inflow,
-    },
-    { label: "토스 체크 지출", hint: "이번 달 확정 지출", value: w.toss_outflow },
-    { label: "생활비", hint: livingHint, value: w.living },
-    { label: "할부 예정", hint: "이번 달 결제 예정", value: w.installment_due, href: "/installments" },
-  ] as const;
-
   const grainHref = (g: Grain) => (g === "day" ? "/" : `/?grain=${g}`);
 
   return (
     <main>
       <div className="page-head">
         <div>
-          <p className="eyebrow">{ym} 사업 현황</p>
-          <h2>대시보드</h2>
-          <p className="page-sub">전체 자산 {formatWon(asset.latest.total)} · 매입과 판매 흐름을 한눈에 봅니다.</p>
+          <p className="eyebrow">{ym} · 확정 거래 기준</p>
+          <h2>오늘의 흐름</h2>
+          <p className="page-sub">들어온 돈, 나간 돈, 판매수익을 같은 기준으로 확인합니다.</p>
         </div>
         <div className="form-actions">
           <Link className="ghost-btn" href="/cash">
-            내역
+            현금 원장
           </Link>
-          <Link className="primary-btn" href="/deals/new">
-            + 매입 등록
+          <Link className="primary-btn" href="/deals">
+            상품 보기
           </Link>
         </div>
       </div>
 
-      <nav className="workflow-strip" aria-label="빠른 업무">
-        <Link href="/deals/new"><span>1</span><strong>매입 등록</strong><small>상품과 원가 입력</small></Link>
-        <Link href="/deals?status=listed"><span>2</span><strong>판매 관리</strong><small>판매중 상품 확인</small></Link>
-        <Link href="/deals?status=sold&date_basis=sold"><span>3</span><strong>정산 확인</strong><small>판매일 기준 수익</small></Link>
-      </nav>
+      <CashflowSummary
+        inflow={w.total_inflow}
+        outflow={w.total_outflow}
+        net={w.net_cashflow}
+        profit={w.realized_pnl}
+        period={`${ym} 월간`}
+      />
 
-      <section className="widget-grid">
-        {widgets.map((item) => (
-          <article className={`widget ${"featured" in item && item.featured ? "widget-featured" : ""}`} key={item.label}>
-            <p className="label">
-              {"href" in item && item.href ? <Link href={item.href}>{item.label}</Link> : item.label}
-            </p>
-            <p className={`amount ${item.value < 0 ? "neg" : ""}`}>{formatWon(item.value)}</p>
-            <p className="hint">{item.hint}</p>
-            {item.label === "생활비" ? (
-              <BudgetBar spent={w.living} limit={w.living_limit} />
-            ) : null}
-          </article>
-        ))}
+      <section className="operating-summary" aria-label="운영 상태">
+        <div>
+          <span>전체 자산</span>
+          <strong>{formatWon(asset.latest.total)}</strong>
+          <small>현금 + 보유 재고</small>
+        </div>
+        <Link href="/deals?status=purchased">
+          <span>보유 재고</span>
+          <strong>{formatWon(w.inventory_cost)}</strong>
+          <small>현재 보유 상품 원가</small>
+        </Link>
+        <Link href="/cash">
+          <span>생활비</span>
+          <strong>{formatWon(w.living)}</strong>
+          <small>{livingHint}</small>
+          <BudgetBar spent={w.living} limit={w.living_limit} />
+        </Link>
+        <Link href="/installments">
+          <span>할부 예정</span>
+          <strong>{formatWon(w.installment_due)}</strong>
+          <small>이번 달 결제 예정</small>
+        </Link>
       </section>
 
       <section className="split-2">

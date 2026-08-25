@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { SparkArea } from "@/app/components/spark-chart";
 import {
-  queryDaangnChangeRates,
   queryDaangnDashboard,
   queryDaangnPerformanceSeries,
   type TagPerf,
@@ -48,13 +47,30 @@ function TagTable({ rows, empty, wholePct = false }: { rows: TagPerf[]; empty: s
   );
 }
 
-export default async function DaangnPage() {
+type AnalysisPeriod = "week" | "month" | "year";
+
+function isAnalysisPeriod(value: string | undefined): value is AnalysisPeriod {
+  return value === "week" || value === "month" || value === "year";
+}
+
+export default async function DaangnPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ period?: string }>;
+}) {
+  const sp = await searchParams;
+  const period: AnalysisPeriod = isAnalysisPeriod(sp.period) ? sp.period : "month";
   const { date } = todayKst();
-  const [dash, change, performance] = await Promise.all([
+  const grain = period === "week" ? "day" : period === "month" ? "week" : "month";
+  const [dash, performance] = await Promise.all([
     queryDaangnDashboard(date),
-    queryDaangnChangeRates(date),
-    queryDaangnPerformanceSeries(date, "week"),
+    queryDaangnPerformanceSeries(date, grain),
   ]);
+  const metric = dash[period];
+  const rows = period === "week" ? dash.by_tag_week : period === "month" ? dash.by_tag_month : dash.by_tag_year;
+  const periodLabel = period === "week" ? "이번 주" : period === "month" ? "이번 달" : "올해";
+  const margin = metric.revenue === 0 ? null : (metric.profit / metric.revenue) * 100;
+  const periodHref = (value: AnalysisPeriod) => (value === "month" ? "/daangn" : `/daangn?period=${value}`);
 
   return (
     <main>
@@ -74,73 +90,55 @@ export default async function DaangnPage() {
         </div>
       </div>
 
-      <section className="widget-grid">
-        <article className="widget">
-          <p className="label">이번 주</p>
-          <p className={`amount ${dash.week.profit < 0 ? "neg" : "pos"}`}>{formatWon(dash.week.profit)}</p>
-          <p className="hint">
-            {dash.week.units}건 · 전주 {formatPctWhole(change.week.pct)}
-          </p>
-        </article>
-        <article className="widget">
-          <p className="label">이번 달</p>
-          <p className={`amount ${dash.month.profit < 0 ? "neg" : "pos"}`}>{formatWon(dash.month.profit)}</p>
-          <p className="hint">
-            {dash.month.units}건 · 매출 {formatWon(dash.month.revenue)}
-          </p>
-        </article>
-        <article className="widget">
-          <p className="label">올해</p>
-          <p className={`amount ${dash.year.profit < 0 ? "neg" : "pos"}`}>{formatWon(dash.year.profit)}</p>
-          <p className="hint">
-            {dash.year.units}건 · 건당 {dash.avg_profit == null ? "—" : formatWon(dash.avg_profit)}
-          </p>
-        </article>
-        <article className="widget">
-          <p className="label">올해 승률</p>
-          <p className="amount">{dash.win_rate == null ? "—" : `${(dash.win_rate * 100).toFixed(0)}%`}</p>
-          <p className="hint">판매완료 ÷ (판매완료 + 손실)</p>
-        </article>
-      </section>
+      <section className="analysis-surface">
+        <div className="analysis-head">
+          <div>
+            <p className="section-kicker">판매완료일 기준</p>
+            <h3>{periodLabel} 성과</h3>
+          </div>
+          <nav className="period-tabs" aria-label="분석 기간">
+            {(["week", "month", "year"] as const).map((value) => (
+              <Link
+                key={value}
+                href={periodHref(value)}
+                className={period === value ? "on" : undefined}
+                aria-current={period === value ? "page" : undefined}
+              >
+                {value === "week" ? "이번 주" : value === "month" ? "이번 달" : "올해"}
+              </Link>
+            ))}
+          </nav>
+        </div>
 
-      <section className="split-2">
-        <article className="panel">
-          <h3>주차별 PnL</h3>
-          <p className="chart-sub">판매완료일 기준 순수익 · 최근 구간부터 표시</p>
-          <SparkArea
-            points={performance.map((point) => ({
-              key: point.key,
-              label: point.label,
-              value: point.pnl,
-            }))}
-          />
-        </article>
-        <article className="panel">
-          <h3>주차별 수익률</h3>
-          <p className="chart-sub">순수익 ÷ 판매상품 원가 · 정수 퍼센트</p>
-          <SparkArea
-            points={performance.map((point) => ({
-              key: point.key,
-              label: point.label,
-              value: point.return_pct,
-            }))}
-            tone="ink"
-            unit="percent"
-          />
-        </article>
-      </section>
+        <div className="period-summary" aria-label={`${periodLabel} 판매 요약`}>
+          <div><span>판매</span><strong>{metric.units}건</strong></div>
+          <div><span>매출</span><strong>{formatWon(metric.revenue)}</strong></div>
+          <div><span>수익금</span><strong className={metric.profit < 0 ? "neg" : "pos"}>{formatWon(metric.profit)}</strong></div>
+          <div><span>마진</span><strong>{formatPct(margin)}</strong></div>
+        </div>
 
-      <section className="panel">
-        <h3>이번 주 · 태그별</h3>
-        <TagTable rows={dash.by_tag_week} empty="이번 주 판매가 없습니다." wholePct />
-      </section>
-      <section className="panel">
-        <h3>이번 달 · 태그별</h3>
-        <TagTable rows={dash.by_tag_month} empty="이번 달 판매가 없습니다." />
-      </section>
-      <section className="panel">
-        <h3>올해 · 태그별</h3>
-        <TagTable rows={dash.by_tag_year} empty="올해 판매가 없습니다." />
+        <div className="analysis-grid">
+          <article className="analysis-chart">
+            <div className="dash-head">
+              <h4>수익 흐름</h4>
+              <span>판매상품 원가 대비</span>
+            </div>
+            <SparkArea
+              points={performance.map((point) => ({
+                key: point.key,
+                label: point.label,
+                value: point.pnl,
+              }))}
+            />
+          </article>
+          <article className="analysis-tags">
+            <div className="dash-head">
+              <h4>태그별 성과</h4>
+              <span>마진 높은 순</span>
+            </div>
+            <TagTable rows={rows} empty={`${periodLabel} 판매가 없습니다.`} wholePct={period === "week"} />
+          </article>
+        </div>
       </section>
 
       <section className="recent-block">

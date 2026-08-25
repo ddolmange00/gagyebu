@@ -289,6 +289,9 @@ export type DashboardWidgets = {
   ym: string;
   realized_pnl: KRW;
   inventory_cost: KRW;
+  total_inflow: KRW;
+  total_outflow: KRW;
+  net_cashflow: KRW;
   daangn_inflow: KRW;
   toss_outflow: KRW;
   living: KRW;
@@ -352,19 +355,33 @@ export async function queryDashboardWidgets(
     eq(txns.reviewStatus, "posted"),
     gte(txns.bookedAt, start),
     lt(txns.bookedAt, next),
+  );
+  const cashflowRows = await conn
+    .select({ amount: txns.amount })
+    .from(txns)
+    .where(postedMonth);
+  const total_inflow = cashflowRows.reduce((sum, row) => sum + (row.amount > 0 ? row.amount : 0), 0);
+  const total_outflow = cashflowRows.reduce(
+    (sum, row) => sum + (row.amount < 0 ? Math.abs(row.amount) : 0),
+    0,
+  );
+  const net_cashflow = total_inflow - total_outflow;
+
+  const postedOutflow = and(
+    postedMonth,
     sql`${txns.amount} < 0`,
   );
 
   const tossRows = await conn
     .select({ amount: txns.amount })
     .from(txns)
-    .where(and(postedMonth, eq(txns.account, "toss_check"), sql`${txns.category} <> 'unclassified'`));
+    .where(and(postedOutflow, eq(txns.account, "toss_check")));
   const toss_outflow = tossRows.reduce((s, r) => s + Math.abs(r.amount), 0);
 
   const livingRows = await conn
     .select({ amount: txns.amount })
     .from(txns)
-    .where(and(postedMonth, eq(txns.category, "living")));
+    .where(and(postedOutflow, eq(txns.category, "living")));
   const living = livingRows.reduce((s, r) => s + Math.abs(r.amount), 0);
 
   const instRows = await conn
@@ -395,6 +412,9 @@ export async function queryDashboardWidgets(
     ym,
     realized_pnl,
     inventory_cost,
+    total_inflow,
+    total_outflow,
+    net_cashflow,
     daangn_inflow,
     toss_outflow,
     living,

@@ -9,6 +9,7 @@ import { monthBudgets, txns } from "../lib/db/schema";
 import { queryDashboardWidgets } from "../lib/deals-view";
 import {
   deleteTxn,
+  markSold,
   parseTxnWriteInput,
   PostingError,
   purchaseDeal,
@@ -149,6 +150,39 @@ describe("living + budget + toss outflow", () => {
     const w = await queryDashboardWidgets("2026-08", db);
     expect(w.living).toBe(20_000);
     expect(w.toss_outflow).toBe(90_000 + 3_000 + 20_000);
+  });
+
+  it("aggregates posted inflow and outflow across every account and ignores inbox", async () => {
+    const deal = await purchaseDeal(lump(), { db });
+    await markSold(
+      deal.id,
+      {
+        sold_at: "2026-08-15",
+        sell_price: 120_000,
+        sell_fee: 0,
+        sell_channel: "daangn",
+        account: "cash",
+      },
+      { db },
+    );
+    await recordLiving(
+      { booked_at: "2026-08-16", amount: -20_000, account: "transfer", memo: "식비" },
+      { db },
+    );
+    await db.insert(txns).values({
+      bookedAt: "2026-08-17",
+      amount: 999_999,
+      account: "other_card",
+      category: "unclassified",
+      source: "csv",
+      externalId: "dashboard-inbox",
+      reviewStatus: "inbox",
+    });
+
+    const w = await queryDashboardWidgets("2026-08", db);
+    expect(w.total_inflow).toBe(120_000);
+    expect(w.total_outflow).toBe(90_000 + 3_000 + 20_000);
+    expect(w.net_cashflow).toBe(7_000);
   });
 
   it("updateTxn keeps the same id", async () => {
