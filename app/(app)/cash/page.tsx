@@ -8,8 +8,10 @@ import {
   TXN_CATEGORIES,
   type TxnJson,
 } from "@/lib/deals-view";
-import { TagPicker } from "@/app/components/tag-picker";
+import { ConfirmSubmitButton } from "@/app/components/confirm-submit-button";
+import { QuickEntryForm, type QuickEntryMode } from "@/app/components/quick-entry-form";
 import { queryLivingByTag } from "@/lib/analytics";
+import { queryFixedExpenses } from "@/lib/fixed-expenses";
 import { formatWon } from "@/lib/money";
 import { isAccount, isUuid, isYm } from "@/lib/posting";
 import { listTags } from "@/lib/tags";
@@ -23,7 +25,7 @@ export const dynamic = "force-dynamic";
 export default async function CashPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ym?: string; account?: string; category?: string; error?: string; edit?: string }>;
+  searchParams: Promise<{ ym?: string; account?: string; category?: string; error?: string; edit?: string; entry?: string }>;
 }) {
   const sp = await searchParams;
   const { date, ym: thisYm } = todayKst();
@@ -33,12 +35,17 @@ export default async function CashPage({
     sp.category && (TXN_CATEGORIES as readonly string[]).includes(sp.category)
       ? sp.category
       : undefined;
+  const entryModes: readonly QuickEntryMode[] = ["living", "income", "card", "fixed"];
+  const entryMode: QuickEntryMode = entryModes.includes(sp.entry as QuickEntryMode)
+    ? (sp.entry as QuickEntryMode)
+    : "living";
 
-  const [w, { txns, sums }, livingTags, livingBreakdown] = await Promise.all([
+  const [w, { txns, sums }, livingTags, livingBreakdown, fixed] = await Promise.all([
     queryDashboardWidgets(ym),
     queryTxns({ ym, account, category, review_status: "posted" }),
     listTags("living"),
     queryLivingByTag(ym),
+    queryFixedExpenses(ym),
   ]);
 
   const remaining = w.living_limit == null ? null : w.living_limit - w.living;
@@ -64,10 +71,13 @@ export default async function CashPage({
       {sp.error ? <p className="err">{sp.error}</p> : null}
 
       <CashflowSummary
-        inflow={w.total_inflow}
-        outflow={w.total_outflow}
-        net={w.net_cashflow}
-        profit={w.realized_pnl}
+        salesProfit={w.realized_pnl}
+        otherIncome={w.other_income}
+        totalProfit={w.total_profit}
+        personalExpense={w.personal_expense}
+        inventoryExpense={w.unsold_inventory_outflow}
+        totalExpense={w.total_expense}
+        wealthChange={w.wealth_change}
         period={`${ym} 월간`}
       />
 
@@ -131,16 +141,12 @@ export default async function CashPage({
         </section>
 
         <aside className="cash-side" aria-label="현금 원장 보조 작업">
-          <section className="cash-entry-panel">
-            <div className="dash-head">
-              <div><h3>빠른 기록</h3><p>자주 쓰는 내역을 바로 추가합니다.</p></div>
-            </div>
-            <div className="cash-forms">
-              <TxnWriteForm id="cash-living" title="생활비" category="living" defaultDate={date} amountHint="양수로 입력하면 지출로 저장합니다." livingTags={livingTags.map((t) => ({ id: t.id, name: t.name }))} />
-              <TxnWriteForm id="cash-card-bill" title="카드 대금" category="card_bill" defaultDate={date} amountHint="통장에서 카드사로 나간 금액입니다." />
-              <TxnWriteForm id="cash-adjust" title="조정" category="adjust" defaultDate={date} amountHint="양수는 수입, 음수는 지출입니다." signed />
-            </div>
-          </section>
+          <QuickEntryForm
+            defaultDate={date}
+            defaultYm={ym}
+            initialMode={entryMode}
+            livingTags={livingTags.map((tag) => ({ id: tag.id, name: tag.name }))}
+          />
 
           <form className="form-card" id={LIVING_BUDGET_ANCHOR} method="post" action={`/api/budgets/${ym}`}>
             <div><h3>생활비 한도</h3><p className="muted">{formatWon(w.living)} 사용 · {livingHint}</p></div>
@@ -151,6 +157,49 @@ export default async function CashPage({
             <div className="form-actions"><button className="primary-btn" type="submit">생활비 한도 저장</button></div>
           </form>
 
+          <section className="panel fixed-expense-panel" id="fixed-expenses">
+            <div className="dash-head">
+              <div>
+                <h3>이번 달 고정지출</h3>
+                <p>{fixed.items.length}건 · 예정 {formatWon(fixed.total)}</p>
+              </div>
+            </div>
+            {fixed.items.length === 0 ? (
+              <p className="empty-note">등록된 고정지출 일정이 없습니다.</p>
+            ) : (
+              <div className="fixed-expense-list">
+                {fixed.items.map((item) => (
+                  <details key={item.id} className="fixed-expense-item">
+                    <summary>
+                      <span><b>{item.due_day}일</b>{item.label}</span>
+                      <strong>{formatWon(item.amount)}</strong>
+                    </summary>
+                    <form className="fixed-expense-edit" method="post" action={`/api/fixed-expenses/${item.id}`}>
+                      <input type="hidden" name="ym" value={ym} />
+                      <label>이름<input name="label" type="text" maxLength={80} required defaultValue={item.label} /></label>
+                      <label>금액<input name="amount" type="number" min={1} step={1} required defaultValue={item.amount} /></label>
+                      <label>결제일<input name="due_day" type="number" min={1} max={28} step={1} required defaultValue={item.due_day} /></label>
+                      <label>계정<select name="account" defaultValue={item.account}>{TXN_ACCOUNTS.map((value) => <option key={value} value={value}>{ACCOUNT_LABEL[value]}</option>)}</select></label>
+                      <label>시작 연월<input name="start_ym" type="month" required defaultValue={item.start_ym} /></label>
+                      <label>메모<input name="notes" type="text" defaultValue={item.notes ?? ""} /></label>
+                      <div className="row-actions entry-wide">
+                        <button className="primary-btn" type="submit">저장</button>
+                        <ConfirmSubmitButton
+                          className="danger-btn"
+                          name="action"
+                          value="delete"
+                          confirmMessage={`“${item.label}” 고정지출 일정을 삭제할까요?`}
+                        >
+                          삭제
+                        </ConfirmSubmitButton>
+                      </div>
+                    </form>
+                  </details>
+                ))}
+              </div>
+            )}
+          </section>
+
           <section className="panel cash-breakdown">
             <h3>생활비 구성</h3>
             <p className="chart-sub">{ym} 확정 생활비의 태그별 비율</p>
@@ -159,75 +208,6 @@ export default async function CashPage({
         </aside>
       </div>
     </main>
-  );
-}
-
-function TxnWriteForm({
-  id,
-  title,
-  category,
-  defaultDate,
-  amountHint,
-  signed = false,
-  livingTags = [],
-}: {
-  id: string;
-  title: string;
-  category: "living" | "card_bill" | "adjust";
-  defaultDate: string;
-  amountHint: string;
-  signed?: boolean;
-  livingTags?: Array<{ id: string; name: string }>;
-}) {
-  return (
-    <form className="form-card compact anchor-target" id={id} method="post" action="/api/txns">
-      <h3>{title}</h3>
-      <input type="hidden" name="category" value={category} />
-      <label>
-        날짜
-        <input name="booked_at" type="date" required defaultValue={defaultDate} />
-      </label>
-      <label>
-        어디서
-        <select name="account" defaultValue="toss_check">
-          {TXN_ACCOUNTS.map((a) => (
-            <option key={a} value={a}>
-              {ACCOUNT_LABEL[a]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {signed ? "금액 (부호 있는 원)" : "금액 (원)"}
-        <input
-          name="amount"
-          type="number"
-          inputMode="numeric"
-          step={1}
-          required
-          {...(signed ? {} : { min: 1 })}
-        />
-      </label>
-      {category === "living" ? (
-        <TagPicker
-          nameId="tag_id"
-          nameNew="tag"
-          tags={livingTags}
-          label="생활비 태그"
-          placeholder="식비, 교통…"
-        />
-      ) : null}
-      <label>
-        메모
-        <input name="memo" type="text" />
-      </label>
-      <p className="muted">{amountHint}</p>
-      <div className="form-actions">
-        <button className="primary-btn" type="submit">
-          {title} 등록
-        </button>
-      </div>
-    </form>
   );
 }
 

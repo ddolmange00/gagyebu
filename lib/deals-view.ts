@@ -44,7 +44,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
   living: "생활비",
   card_bill: "카드 대금",
   installment: "할부",
-  adjust: "조정",
+  adjust: "기타 수입·조정",
   unclassified: "미분류",
 };
 
@@ -288,11 +288,13 @@ export async function queryDealById(
 export type DashboardWidgets = {
   ym: string;
   realized_pnl: KRW;
+  other_income: KRW;
+  total_profit: KRW;
+  personal_expense: KRW;
+  unsold_inventory_outflow: KRW;
+  total_expense: KRW;
+  wealth_change: KRW;
   inventory_cost: KRW;
-  total_inflow: KRW;
-  total_outflow: KRW;
-  net_cashflow: KRW;
-  daangn_inflow: KRW;
   toss_outflow: KRW;
   living: KRW;
   living_limit: KRW | null;
@@ -337,35 +339,49 @@ export async function queryDashboardWidgets(
     );
   }, 0);
 
-  const sellRows = await conn
-    .select({ amount: txns.amount })
-    .from(txns)
-    .where(
-      and(
-        eq(txns.category, "flip_sell"),
-        eq(txns.reviewStatus, "posted"),
-        gte(txns.bookedAt, start),
-        lt(txns.bookedAt, next),
-        sql`${txns.amount} > 0`,
-      ),
-    );
-  const daangn_inflow = sellRows.reduce((s, r) => s + r.amount, 0);
-
   const postedMonth = and(
     eq(txns.reviewStatus, "posted"),
     gte(txns.bookedAt, start),
     lt(txns.bookedAt, next),
   );
-  const cashflowRows = await conn
-    .select({ amount: txns.amount })
+  const classifiedRows = await conn
+    .select({
+      amount: txns.amount,
+      category: txns.category,
+      dealStatus: deals.status,
+    })
     .from(txns)
+    .leftJoin(deals, eq(txns.dealId, deals.id))
     .where(postedMonth);
-  const total_inflow = cashflowRows.reduce((sum, row) => sum + (row.amount > 0 ? row.amount : 0), 0);
-  const total_outflow = cashflowRows.reduce(
-    (sum, row) => sum + (row.amount < 0 ? Math.abs(row.amount) : 0),
+
+  // Sales receipts are cash movement, not profit. Deal P&L above already subtracts
+  // purchase cost, inbound shipping, selling fees and extra costs.
+  const other_income = classifiedRows.reduce(
+    (sum, row) =>
+      sum + (row.category === "adjust" && row.amount > 0 ? row.amount : 0),
     0,
   );
-  const net_cashflow = total_inflow - total_outflow;
+  const total_profit = realized_pnl + other_income;
+
+  const personalCategories = new Set(["living", "card_bill", "adjust"]);
+  const inventoryCategories = new Set(["flip_buy", "flip_extra", "installment"]);
+  const unresolvedStatuses = new Set(["purchased", "listed"]);
+  let personal_expense = 0;
+  let unsold_inventory_outflow = 0;
+  for (const row of classifiedRows) {
+    if (row.amount >= 0) continue;
+    const spent = Math.abs(row.amount);
+    if (personalCategories.has(row.category)) personal_expense += spent;
+    if (
+      inventoryCategories.has(row.category) &&
+      row.dealStatus != null &&
+      unresolvedStatuses.has(row.dealStatus)
+    ) {
+      unsold_inventory_outflow += spent;
+    }
+  }
+  const total_expense = personal_expense + unsold_inventory_outflow;
+  const wealth_change = total_profit - total_expense;
 
   const postedOutflow = and(
     postedMonth,
@@ -411,11 +427,13 @@ export async function queryDashboardWidgets(
   return {
     ym,
     realized_pnl,
+    other_income,
+    total_profit,
+    personal_expense,
+    unsold_inventory_outflow,
+    total_expense,
+    wealth_change,
     inventory_cost,
-    total_inflow,
-    total_outflow,
-    net_cashflow,
-    daangn_inflow,
     toss_outflow,
     living,
     living_limit,

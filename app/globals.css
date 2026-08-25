@@ -1950,3 +1950,449 @@ textarea {
 
   .quick-dial.is-open .quick-dial-trigger svg { transform: none; }
 }
+
+/* Profit-first finance workspace */
+.cashflow-metrics {
+  grid-template-columns: 1fr;
+}
+
+.cashflow-metrics > div {
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.cashflow-metrics > div:last-child {
+  border-bottom: 0;
+  background: color-mix(in srgb, var(--accent) 7%, #fff);
+}
+
+.asset-surface {
+  margin-bottom: var(--space-lg);
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(circle at 90% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 34%),
+    var(--card);
+}
+
+.asset-surface-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-xl);
+}
+
+.asset-surface-head span,
+.asset-surface-head strong,
+.asset-surface-head small {
+  display: block;
+}
+
+.asset-surface-head > div:first-child > span {
+  color: var(--muted);
+  font-size: var(--text-secondary);
+  font-weight: 650;
+}
+
+.asset-surface-head strong {
+  margin-top: var(--space-xs);
+  font-size: clamp(2rem, 4.5vw, 3.35rem);
+  line-height: 1.04;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.asset-surface-head small {
+  margin-top: var(--space-sm);
+  color: var(--muted);
+  font-size: var(--text-secondary);
+}
+
+.asset-range {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-sm);
+}
+
+.asset-range > span {
+  font-size: var(--text-secondary);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-surface .chart-wrap {
+  margin-top: var(--space-lg);
+}
+
+.operating-summary {
+  grid-template-columns: 1fr;
+  margin-bottom: var(--space-xl);
+}
+
+.operating-summary > *,
+.operating-summary > :nth-child(2n),
+.operating-summary > :nth-last-child(-n + 2) {
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.operating-summary > :last-child {
+  border-bottom: 0;
+}
+
+.profit-surface {
+  margin-top: 0;
+  padding: clamp(1rem, 2.5vw, 1.5rem);
+}
+
+.spark {
+  cursor: crosshair;
+  touch-action: pan-x;
+}
+
+.spark:focus {
+  outline: none;
+}
+
+.spark:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+
+.chart-crosshair {
+  stroke: color-mix(in srgb, var(--ink) 28%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart-selected-halo {
+  fill: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.chart-tooltip rect {
+  fill: color-mix(in srgb, var(--ink) 94%, transparent);
+}
+
+.chart-tooltip text {
+  fill: #fff;
+  font-size: 10px;
+}
+
+.chart-tooltip-value {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* One dense quick-entry surface */
+.entry-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  margin-bottom: var(--space-md);
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.entry-mode-switch button {
+  min-height: 2.5rem;
+  padding: 0.45rem 0.35rem;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-secondary);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.entry-mode-switch button.on {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(20, 24, 28, 0.09);
+}
+
+.quick-entry-grid,
+.fixed-expense-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+.quick-entry-grid label,
+.fixed-expense-edit label {
+  min-width: 0;
+  display: grid;
+  gap: 0.28rem;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.quick-entry-grid input,
+.quick-entry-grid select,
+.fixed-expense-edit input,
+.fixed-expense-edit select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.55rem;
+  padding: 0.48rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.entry-wide {
+  grid-column: 1 / -1;
+}
+
+.entry-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+.entry-submit {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.quick-entry-grid .tag-picker {
+  gap: var(--space-sm);
+}
+
+.quick-entry-grid .tag-picker > label {
+  display: grid;
+}
+
+/* Fixed expense schedule */
+.fixed-expense-panel {
+  scroll-margin-top: 1rem;
+}
+
+.fixed-expense-list {
+  display: grid;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--line);
+}
+
+.fixed-expense-item {
+  background: #fff;
+}
+
+.fixed-expense-item summary {
+  min-height: 3.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  cursor: pointer;
+  list-style: none;
+}
+
+.fixed-expense-item summary::-webkit-details-marker { display: none; }
+.fixed-expense-item summary::after { content: "⌄"; color: var(--muted); }
+.fixed-expense-item[open] summary::after { transform: rotate(180deg); }
+.fixed-expense-item summary > span { min-width: 0; flex: 1; }
+.fixed-expense-item summary b {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.5rem;
+  margin-right: var(--space-sm);
+  padding: 0.2rem 0.4rem;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.fixed-expense-item summary strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fixed-expense-edit { padding: var(--space-md); border-top: 1px solid var(--line); }
+
+/* Product rows: scan first, disclose details on demand */
+.deal-disclosure {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.deal-disclosure-head,
+.deal-disclosure summary {
+  display: grid;
+  grid-template-columns: 3.6rem minmax(0, 1fr) 4.5rem 5.8rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.deal-disclosure-head {
+  padding: 0.7rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.deal-disclosure-head span:last-child { text-align: right; }
+
+.deal-disclosure-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deal-disclosure-list > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.deal-disclosure summary {
+  min-height: 3.8rem;
+  padding: 0.65rem 0.8rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.deal-disclosure summary::-webkit-details-marker { display: none; }
+.deal-disclosure summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.deal-disclosure summary time { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.deal-disclosure summary > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-secondary);
+}
+.deal-disclosure summary > .pill { justify-self: start; max-width: 100%; padding-inline: 0.35rem; font-size: 0.68rem; white-space: nowrap; }
+.deal-disclosure summary > .num { text-align: right; font-size: var(--text-caption); font-weight: 700; white-space: nowrap; }
+.deal-disclosure details[open] > summary { background: color-mix(in srgb, var(--chip) 55%, #fff); }
+
+.deal-disclosure-body {
+  padding: var(--space-md);
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 45%, #fff);
+}
+
+.deal-disclosure-body dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md);
+  margin: 0 0 var(--space-md);
+}
+
+.deal-disclosure-body dl div { min-width: 0; }
+.deal-disclosure-body dt { color: var(--muted); font-size: var(--text-caption); }
+.deal-disclosure-body dd { margin: 0.18rem 0 0; overflow-wrap: anywhere; font-size: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+/* Rotatable semicircle quick dial */
+.quick-dial-menu {
+  bottom: 1.85rem;
+  z-index: 2;
+  width: 22rem;
+  height: 12rem;
+  touch-action: none;
+  user-select: none;
+}
+
+.quick-dial-menu a {
+  --dial-x: 0px;
+  --dial-y: 0px;
+  width: 4.25rem;
+  min-height: 4.6rem;
+  gap: 0.28rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: translate(-50%, 0) scale(0.55);
+  will-change: transform, opacity;
+}
+
+.quick-dial.is-open .quick-dial-menu a {
+  transform: translate(calc(-50% + var(--dial-x)), var(--dial-y)) scale(1);
+}
+
+.quick-action-icon {
+  width: 3.25rem;
+  height: 3.25rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(26, 31, 36, 0.14);
+}
+
+.quick-dial-menu a > span:last-child {
+  padding: 0.12rem 0.38rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, #fff 92%, transparent);
+  box-shadow: 0 2px 8px rgba(26, 31, 36, 0.08);
+  white-space: nowrap;
+  font-size: 0.62rem;
+}
+
+.quick-dial-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  border: 0;
+  background: rgba(20, 24, 28, 0.18);
+  backdrop-filter: blur(2px);
+  cursor: default;
+}
+
+.quick-dial-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 2.15rem;
+  color: var(--muted);
+  font-size: 0.66rem;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 160ms ease-out;
+}
+
+.quick-dial.is-open .quick-dial-hint { opacity: 1; }
+
+@media (min-width: 640px) {
+  .cashflow-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cashflow-metrics > div,
+  .cashflow-metrics > div:nth-child(2n) {
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+  }
+  .cashflow-metrics > div:last-child { border-right: 0; }
+  .operating-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .operating-summary > *,
+  .operating-summary > :nth-child(2n),
+  .operating-summary > :nth-last-child(-n + 2) {
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+  }
+  .operating-summary > :last-child { border-right: 0; }
+  .entry-mode-switch { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .deal-disclosure-head,
+  .deal-disclosure summary {
+    grid-template-columns: 6rem minmax(12rem, 1fr) 7rem 8rem;
+    gap: var(--space-md);
+  }
+  .deal-disclosure-head,
+  .deal-disclosure summary { padding-inline: var(--space-lg); }
+  .deal-disclosure-body dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 639px) {
+  .asset-surface-head { align-items: stretch; flex-direction: column; }
+  .asset-range { justify-items: stretch; }
+  .asset-range > span { text-align: right; }
+  .asset-range .seg { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .deal-disclosure summary > .pill { overflow: hidden; text-overflow: ellipsis; }
+}

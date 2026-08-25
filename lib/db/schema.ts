@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   char,
   check,
   date,
@@ -189,6 +190,31 @@ export const monthBudgets = pgTable(
   (t) => [
     check("month_budgets_ym_chk", sql`${t.ym} ~ '^\\d{4}-\\d{2}$'`),
     check("month_budgets_living_limit_chk", sql`${t.livingLimit} >= 0`),
+  ],
+);
+
+export const fixedExpenses = pgTable(
+  "fixed_expenses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    label: text("label").notNull(),
+    amount: integer("amount").notNull(),
+    dueDay: integer("due_day").notNull(),
+    account: accountKind("account").notNull(),
+    startYm: char("start_ym", { length: 7 }).notNull(),
+    active: boolean("active").notNull().default(true),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "fixed_expenses_label_len_chk",
+      sql`char_length(btrim(${t.label})) >= 1 AND char_length(${t.label}) <= 80`,
+    ),
+    check("fixed_expenses_amount_chk", sql`${t.amount} > 0`),
+    check("fixed_expenses_due_day_chk", sql`${t.dueDay} >= 1 AND ${t.dueDay} <= 28`),
+    check("fixed_expenses_start_ym_chk", sql`${t.startYm} ~ '^\\d{4}-\\d{2}$'`),
+    index("fixed_expenses_active_due_idx").on(t.active, t.dueDay),
   ],
 );
 

@@ -15,6 +15,13 @@
       "when": 1776300000000,
       "tag": "0001_tags_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1787612400000,
+      "tag": "0002_fixed_expenses",
+      "breakpoints": true
     }
   ]
 }

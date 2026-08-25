@@ -118,64 +118,59 @@ export default async function DealsPage({
           <p>날짜 기준이나 상태를 바꾸거나 새 매입을 등록해 보세요.</p>
         </section>
       ) : (
-        <div className="table-wrap deal-table-wrap">
-          <table className="data-table responsive-table deal-table">
-            <thead>
-              <tr>
-                <th>상품</th>
-                <th>상태</th>
-                <th>매입일</th>
-                <th>판매일</th>
-                <th>채널</th>
-                <th className="num">원가</th>
-                <th className="num">매출</th>
-                <th className="num">순수익</th>
-                <th className="deal-actions-head">관리</th>
-              </tr>
-            </thead>
-            <tbody>
-              {deals.map((d) => (
-                <tr key={d.id}>
-                  <td className="deal-title-cell" data-label="상품">
-                    <Link href={`/deals/${d.id}`}>{d.title}</Link>
-                    <span className="row-meta">
-                      {d.product_tag ?? "태그 없음"} · 등록 {d.created_at.slice(0, 10)}
-                    </span>
-                  </td>
-                  <td data-label="상태"><span className={`pill pill-${d.status}`}>{STATUS_LABEL[d.status]}</span></td>
-                  <td data-label="매입일">{d.purchased_at ?? "—"}</td>
-                  <td data-label="판매일">{d.sold_at ?? "—"}</td>
-                  <td data-label="채널">{CHANNEL_LABEL[d.sell_channel ?? d.source_channel] ?? "기타"}</td>
-                  <td className="num" data-label="원가">{formatWon(d.cost_basis)}</td>
-                  <td className="num" data-label="매출">{d.status === "sold" ? formatWon(d.sell_price - d.sell_fee) : "—"}</td>
-                  <td className={`num ${profitClass(d.realized_profit)}`} data-label="순수익">
-                    {d.realized_profit == null ? "—" : formatWon(d.realized_profit)}
-                  </td>
-                  <td className="deal-actions-cell" data-label="관리">
-                    <div className="row-actions deal-row-actions">
-                      {d.status !== "cancelled" ? (
-                        <Link className="ghost-btn" href={`/deals/${d.id}#deal-edit`}>
-                          수정
-                        </Link>
-                      ) : null}
-                      <form method="post" action={`/api/deals/${d.id}`}>
-                        <input type="hidden" name="action" value="delete" />
-                        <ConfirmSubmitButton
-                          className="danger-btn"
-                          confirmMessage={`“${d.title}” 상품과 연결된 장부 내역을 모두 삭제할까요?`}
-                        >
-                          삭제
-                        </ConfirmSubmitButton>
-                      </form>
+        <section className="deal-disclosure" aria-label="상품 목록">
+          <div className="deal-disclosure-head" aria-hidden="true">
+            <span>날짜</span><span>상품명</span><span>판매여부</span><span>수익</span>
+          </div>
+          <ul className="deal-disclosure-list">
+            {deals.map((d) => {
+              const activityDate = d.sold_at ?? d.purchased_at ?? d.created_at.slice(0, 10);
+              return (
+                <li key={d.id}>
+                  <details>
+                    <summary>
+                      <time dateTime={activityDate} title={activityDate}>{shortDate(activityDate)}</time>
+                      <strong title={d.title}>{d.title}</strong>
+                      <span className={`pill pill-${d.status}`}>{STATUS_LABEL[d.status]}</span>
+                      <span className={`num ${profitClass(d.realized_profit)}`}>
+                        {d.realized_profit == null ? "—" : formatWon(d.realized_profit)}
+                      </span>
+                    </summary>
+                    <div className="deal-disclosure-body">
+                      <dl>
+                        <div><dt>매입일</dt><dd>{d.purchased_at ?? "—"}</dd></div>
+                        <div><dt>판매일</dt><dd>{d.sold_at ?? "—"}</dd></div>
+                        <div><dt>태그</dt><dd>{d.product_tag ?? "—"}</dd></div>
+                        <div><dt>채널</dt><dd>{CHANNEL_LABEL[d.sell_channel ?? d.source_channel] ?? "기타"}</dd></div>
+                        <div><dt>상품 원가</dt><dd>{formatWon(d.cost_basis)}</dd></div>
+                        <div><dt>판매 순입금</dt><dd>{d.status === "sold" ? formatWon(d.sell_price - d.sell_fee) : "—"}</dd></div>
+                        <div><dt>결제수단</dt><dd>{d.payment_method ? ACCOUNT_LABEL[d.payment_method] : "—"}</dd></div>
+                        <div><dt>메모</dt><dd>{d.notes ?? "—"}</dd></div>
+                      </dl>
+                      <div className="row-actions deal-row-actions">
+                        <Link className="ghost-btn" href={`/deals/${d.id}`}>상세</Link>
+                        {d.status !== "cancelled" ? (
+                          <Link className="ghost-btn" href={`/deals/${d.id}#deal-edit`}>수정</Link>
+                        ) : null}
+                        <form method="post" action={`/api/deals/${d.id}`}>
+                          <input type="hidden" name="action" value="delete" />
+                          <ConfirmSubmitButton
+                            className="danger-btn"
+                            confirmMessage={`“${d.title}” 상품과 연결된 장부 내역을 모두 삭제할까요?`}
+                          >
+                            삭제
+                          </ConfirmSubmitButton>
+                        </form>
+                      </div>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </details>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
-      <p className="list-footnote">결제수단은 상품 상세에서 확인·수정할 수 있습니다. {deals[0]?.payment_method ? `최근 결제: ${ACCOUNT_LABEL[deals[0].payment_method]}` : ""}</p>
+      <p className="list-footnote">한 줄을 누르면 원가·판매금·메모와 수정·삭제 작업이 펼쳐집니다.</p>
     </main>
   );
 }
@@ -189,4 +184,9 @@ function profitClass(n: number | null): string {
   if (n > 0) return "pos";
   if (n < 0) return "neg";
   return "";
+}
+
+function shortDate(value: string): string {
+  const [, month, day] = value.split("-");
+  return month && day ? `${month}.${day}` : value;
 }

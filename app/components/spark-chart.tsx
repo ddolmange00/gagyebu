@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { formatPctWhole, formatWon } from "@/lib/money";
 
 export type ChartSeries = {
@@ -30,6 +30,11 @@ export function chartTickAnchor(index: number, total: number): "start" | "middle
   return "middle";
 }
 
+export function nearestChartPointIndex(x: number, firstX: number, step: number, total: number): number {
+  if (total <= 1 || step <= 0) return 0;
+  return Math.max(0, Math.min(total - 1, Math.round((x - firstX) / step)));
+}
+
 export function groupDonutItems(items: DonutItem[], maxSlices = 5): DonutItem[] {
   const sorted = items.filter((item) => item.value > 0).sort((a, b) => b.value - a.value);
   if (sorted.length <= maxSlices) return sorted;
@@ -51,11 +56,18 @@ export function SparkArea({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const w = chartPlotWidth(points.length);
+  const [activeIndex, setActiveIndex] = useState(Math.max(0, points.length - 1));
+  const [viewport, setViewport] = useState({ left: 0, width: CHART_BASE_WIDTH });
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollLeft = el.scrollWidth - el.clientWidth;
+    if (el) {
+      el.scrollLeft = el.scrollWidth - el.clientWidth;
+      setViewport({ left: el.scrollLeft, width: el.clientWidth });
+    }
   }, [points.length, w]);
+
+  useEffect(() => setActiveIndex(Math.max(0, points.length - 1)), [points]);
 
   if (points.length === 0) {
     return <p className="empty-note">아직 그릴 값이 없습니다.</p>;
@@ -80,25 +92,69 @@ export function SparkArea({
   const zeroY = pad.t + innerH - ((0 - min) / span) * innerH;
   const line = xy.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
   const area = `${line} L${xy[xy.length - 1]!.x.toFixed(1)},${zeroY.toFixed(1)} L${xy[0]!.x.toFixed(1)},${zeroY.toFixed(1)} Z`;
-  const last = xy[xy.length - 1]!;
+  const selected = xy[Math.min(activeIndex, xy.length - 1)]!;
   const stroke = tone === "accent" ? "var(--accent)" : "var(--ink)";
 
   const ticks = scrollable
     ? xy
     : xy.filter((_, i) => i === 0 || i === xy.length - 1 || i === Math.floor(xy.length / 2));
 
-  const lastValue = unit === "percent" ? formatPctWhole(last.value) : formatWon(last.value);
+  const selectedValue = unit === "percent" ? formatPctWhole(selected.value) : formatWon(selected.value);
+  const tooltipWidth = 138;
+  const visibleLeft = Math.max(0, viewport.left);
+  const visibleRight = Math.min(w, visibleLeft + viewport.width);
+  const tooltipX = Math.max(
+    visibleLeft + 4,
+    Math.min(visibleRight - tooltipWidth - 4, selected.x - tooltipWidth / 2),
+  );
+  const tooltipY = Math.max(4, selected.y - 48);
+
+  function selectFromPointer(event: PointerEvent<SVGSVGElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * w;
+    setActiveIndex(nearestChartPointIndex(x, xy[0]!.x, step, xy.length));
+  }
+
+  function handleKeyDown(event: KeyboardEvent<SVGSVGElement>) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") {
+      return;
+    }
+    event.preventDefault();
+    if (event.key === "Home") setActiveIndex(0);
+    else if (event.key === "End") setActiveIndex(xy.length - 1);
+    else setActiveIndex((index) => Math.max(0, Math.min(xy.length - 1, index + (event.key === "ArrowLeft" ? -1 : 1))));
+  }
 
   return (
     <div className="chart-wrap">
       {scrollable ? <p className="chart-scroll-hint">최근 구간 · 좌우로 밀어 과거 보기</p> : null}
-      <div className="chart-scroll" ref={scrollRef} tabIndex={scrollable ? 0 : undefined}>
+      <div
+        className="chart-scroll"
+        ref={scrollRef}
+        tabIndex={scrollable ? 0 : undefined}
+        onScroll={(event) => setViewport({ left: event.currentTarget.scrollLeft, width: event.currentTarget.clientWidth })}
+      >
         <svg
           className="spark"
           style={{ width: `${w}px` }}
           viewBox={`0 0 ${w} ${height}`}
-          role="img"
-          aria-label="추이 그래프"
+          role="group"
+          tabIndex={0}
+          aria-label={`추이 그래프. 선택 ${selected.label}, ${selectedValue}. 좌우 화살표로 값을 확인할 수 있습니다.`}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            selectFromPointer(event);
+          }}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) selectFromPointer(event);
+          }}
+          onPointerUp={(event) => event.currentTarget.releasePointerCapture(event.pointerId)}
+          onPointerCancel={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+          }}
+          onKeyDown={handleKeyDown}
         >
           <line
             x1={pad.l}
@@ -109,7 +165,16 @@ export function SparkArea({
           />
           <path d={area} className={`chart-fill chart-fill-${tone}`} />
           <path d={line} className="chart-line" stroke={stroke} />
-          <circle cx={last.x} cy={last.y} r="4.5" fill={stroke} />
+          <line className="chart-crosshair" x1={selected.x} x2={selected.x} y1={pad.t} y2={zeroY} />
+          <circle className="chart-selected-halo" cx={selected.x} cy={selected.y} r="8" />
+          <circle cx={selected.x} cy={selected.y} r="4.5" fill={stroke} />
+          <g className="chart-tooltip" aria-hidden="true">
+            <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height="38" rx="8" />
+            <text x={tooltipX + 10} y={tooltipY + 15}>
+              <tspan>{selected.label}</tspan>
+              <tspan x={tooltipX + 10} dy="15" className="chart-tooltip-value">{selectedValue}</tspan>
+            </text>
+          </g>
           {ticks.map((t, index) => (
             <text
               key={t.key}
@@ -124,7 +189,7 @@ export function SparkArea({
         </svg>
       </div>
       <p className="chart-last">
-        마지막 {last.label} · {lastValue}
+        선택 {selected.label} · {selectedValue}
       </p>
     </div>
   );

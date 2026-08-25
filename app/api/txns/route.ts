@@ -44,6 +44,8 @@ export async function POST(req: NextRequest) {
       amount: input.amount,
       account: input.account,
       memo: input.memo,
+      tag: input.tag,
+      tag_id: input.tag_id,
     };
     const txn =
       input.category === "living"

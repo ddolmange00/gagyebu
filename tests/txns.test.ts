@@ -14,6 +14,7 @@ import {
   PostingError,
   purchaseDeal,
   recordLiving,
+  recordAdjust,
   setMonthBudget,
   updateTxn,
   type LedgerDb,
@@ -152,7 +153,7 @@ describe("living + budget + toss outflow", () => {
     expect(w.toss_outflow).toBe(90_000 + 3_000 + 20_000);
   });
 
-  it("aggregates posted inflow and outflow across every account and ignores inbox", async () => {
+  it("separates sales profit, external income, real spending, and unsold inventory", async () => {
     const deal = await purchaseDeal(lump(), { db });
     await markSold(
       deal.id,
@@ -169,6 +170,19 @@ describe("living + budget + toss outflow", () => {
       { booked_at: "2026-08-16", amount: -20_000, account: "transfer", memo: "식비" },
       { db },
     );
+    await recordAdjust(
+      { booked_at: "2026-08-16", amount: 50_000, account: "transfer", memo: "외부 수입" },
+      { db },
+    );
+    await purchaseDeal(
+      lump({
+        title: "미판매 상품",
+        purchased_at: "2026-08-18",
+        cost_amount: 40_000,
+        ship_in_amount: 1_000,
+      }),
+      { db },
+    );
     await db.insert(txns).values({
       bookedAt: "2026-08-17",
       amount: 999_999,
@@ -180,9 +194,13 @@ describe("living + budget + toss outflow", () => {
     });
 
     const w = await queryDashboardWidgets("2026-08", db);
-    expect(w.total_inflow).toBe(120_000);
-    expect(w.total_outflow).toBe(90_000 + 3_000 + 20_000);
-    expect(w.net_cashflow).toBe(7_000);
+    expect(w.realized_pnl).toBe(27_000);
+    expect(w.other_income).toBe(50_000);
+    expect(w.total_profit).toBe(77_000);
+    expect(w.personal_expense).toBe(20_000);
+    expect(w.unsold_inventory_outflow).toBe(41_000);
+    expect(w.total_expense).toBe(61_000);
+    expect(w.wealth_change).toBe(16_000);
   });
 
   it("updateTxn keeps the same id", async () => {

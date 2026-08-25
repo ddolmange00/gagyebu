@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const INIT_SQL = [
   readFileSync(resolve(__dirname, "../drizzle/0000_init.sql"), "utf8"),
   readFileSync(resolve(__dirname, "../drizzle/0001_tags_settings.sql"), "utf8"),
+  readFileSync(resolve(__dirname, "../drizzle/0002_fixed_expenses.sql"), "utf8"),
 ].join("\n");
 
 type ApplyNote = {
@@ -99,6 +100,7 @@ describe("0000_init.sql on PGlite", () => {
         "txns",
         "import_batches",
         "month_budgets",
+        "fixed_expenses",
         "tags",
         "settings",
       ]),
@@ -187,6 +189,19 @@ describe("0000_init.sql on PGlite", () => {
          30000, 30000, 3, '삼성카드'
        )`,
     );
+  });
+
+  it("enforces fixed-expense amount and due-day boundaries", async () => {
+    await db.exec(
+      `INSERT INTO fixed_expenses (label, amount, due_day, account, start_ym)
+       VALUES ('월세', 650000, 28, 'transfer', '2026-08')`,
+    );
+    await expect(
+      db.exec(
+        `INSERT INTO fixed_expenses (label, amount, due_day, account, start_ym)
+         VALUES ('잘못된 일정', 0, 29, 'cash', '2026-08')`,
+      ),
+    ).rejects.toThrow();
   });
 
   it("enforces installment principal identity", async () => {

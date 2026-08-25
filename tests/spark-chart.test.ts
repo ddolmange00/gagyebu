@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chartPlotWidth, chartTickAnchor, groupDonutItems } from "../app/components/spark-chart";
+import {
+  chartPlotWidth,
+  chartTickAnchor,
+  groupDonutItems,
+  nearestChartPointIndex,
+} from "../app/components/spark-chart";
 
 describe("chartTickAnchor", () => {
   it("keeps the first and last labels inside the SVG bounds", () => {
@@ -18,6 +23,14 @@ describe("scrollable chart sizing", () => {
     expect(chartPlotWidth(7)).toBe(640);
     expect(chartPlotWidth(8)).toBeGreaterThan(640);
     expect(chartPlotWidth(26)).toBeGreaterThan(chartPlotWidth(8));
+  });
+});
+
+describe("nearestChartPointIndex", () => {
+  it("maps touch positions to the nearest point and clamps the edges", () => {
+    expect(nearestChartPointIndex(-100, 10, 20, 5)).toBe(0);
+    expect(nearestChartPointIndex(39, 10, 20, 5)).toBe(1);
+    expect(nearestChartPointIndex(10_000, 10, 20, 5)).toBe(4);
   });
 });
 

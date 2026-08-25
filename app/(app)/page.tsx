@@ -3,7 +3,6 @@ import { BudgetBar, DonutChart, SparkArea } from "@/app/components/spark-chart";
 import { CashflowSummary } from "@/app/components/cashflow-summary";
 import {
   queryAssetSeries,
-  queryDaangnChangeRates,
   queryDaangnDashboard,
   queryDaangnProfitSeries,
   queryLivingByTag,
@@ -11,7 +10,8 @@ import {
   type Grain,
 } from "@/lib/analytics";
 import { queryDashboardWidgets, STATUS_LABEL } from "@/lib/deals-view";
-import { formatPct, formatPctWhole, formatWon } from "@/lib/money";
+import { queryFixedExpenses } from "@/lib/fixed-expenses";
+import { formatPct, formatWon } from "@/lib/money";
 import { todayKst } from "@/lib/ym";
 
 export const dynamic = "force-dynamic";
@@ -24,13 +24,13 @@ export default async function DashboardPage({
   const { grain: grainRaw } = await searchParams;
   const grain: Grain = isGrain(grainRaw) ? grainRaw : "day";
   const { date, ym } = todayKst();
-  const [w, change, asset, profitSeries, livingTags, daangn] = await Promise.all([
+  const [w, asset, profitSeries, livingTags, daangn, fixed] = await Promise.all([
     queryDashboardWidgets(ym),
-    queryDaangnChangeRates(date),
     queryAssetSeries(date, grain),
-    queryDaangnProfitSeries(date, grain === "month" ? "month" : grain),
+    queryDaangnProfitSeries(date, "day"),
     queryLivingByTag(ym),
     queryDaangnDashboard(date),
+    queryFixedExpenses(ym),
   ]);
 
   const remaining = w.living_limit == null ? null : w.living_limit - w.living;
@@ -42,14 +42,16 @@ export default async function DashboardPage({
         : `한도 ${formatWon(w.living_limit)} · 초과`;
 
   const grainHref = (g: Grain) => (g === "day" ? "/" : `/?grain=${g}`);
+  const assetStart = asset.points[0]?.total ?? asset.latest.total;
+  const assetDelta = asset.latest.total - assetStart;
 
   return (
     <main>
       <div className="page-head">
         <div>
           <p className="eyebrow">{ym} · 확정 거래 기준</p>
-          <h2>오늘의 흐름</h2>
-          <p className="page-sub">들어온 돈, 나간 돈, 판매수익을 같은 기준으로 확인합니다.</p>
+          <h2>사업과 생활의 실제 성과</h2>
+          <p className="page-sub">판매이익과 외부수입은 수익으로, 생활비와 미판매 매입은 지출로 계산합니다.</p>
         </div>
         <div className="form-actions">
           <Link className="ghost-btn" href="/cash">
@@ -62,23 +64,52 @@ export default async function DashboardPage({
       </div>
 
       <CashflowSummary
-        inflow={w.total_inflow}
-        outflow={w.total_outflow}
-        net={w.net_cashflow}
-        profit={w.realized_pnl}
+        salesProfit={w.realized_pnl}
+        otherIncome={w.other_income}
+        totalProfit={w.total_profit}
+        personalExpense={w.personal_expense}
+        inventoryExpense={w.unsold_inventory_outflow}
+        totalExpense={w.total_expense}
+        wealthChange={w.wealth_change}
         period={`${ym} 월간`}
       />
 
-      <section className="operating-summary" aria-label="운영 상태">
-        <div>
-          <span>전체 자산</span>
-          <strong>{formatWon(asset.latest.total)}</strong>
-          <small>현금 + 보유 재고</small>
+      <section className="asset-surface" aria-label="전체 자산 추이">
+        <div className="asset-surface-head">
+          <div>
+            <span>전체 자산</span>
+            <strong>{formatWon(asset.latest.total)}</strong>
+            <small>
+              현금 {formatWon(asset.latest.cash)} + 보유 재고 {formatWon(asset.latest.inventory)}
+            </small>
+          </div>
+          <div className="asset-range">
+            <span className={assetDelta < 0 ? "neg" : "pos"}>
+              선택 구간 {assetDelta >= 0 ? "+" : ""}{formatWon(assetDelta)}
+            </span>
+            <div className="seg" aria-label="자산 조회 기간">
+              <Link className={grain === "day" ? "on" : undefined} href={grainHref("day")}>일</Link>
+              <Link className={grain === "week" ? "on" : undefined} href={grainHref("week")}>주</Link>
+              <Link className={grain === "month" ? "on" : undefined} href={grainHref("month")}>월</Link>
+            </div>
+          </div>
         </div>
+        <SparkArea
+          points={asset.points.map((point) => ({ key: point.key, label: point.label, value: point.total }))}
+          tone="ink"
+        />
+        {asset.opening.amount === 0 ? (
+          <p className="note-callout">
+            기초 현금을 <Link href="/settings">설정</Link>하면 전체 자산의 절대값이 정확해집니다.
+          </p>
+        ) : null}
+      </section>
+
+      <section className="operating-summary" aria-label="운영 상태">
         <Link href="/deals?status=purchased">
-          <span>보유 재고</span>
+          <span>보유 상품 원가</span>
           <strong>{formatWon(w.inventory_cost)}</strong>
-          <small>현재 보유 상품 원가</small>
+          <small>아직 판매되지 않은 재고</small>
         </Link>
         <Link href="/cash">
           <span>생활비</span>
@@ -86,68 +117,22 @@ export default async function DashboardPage({
           <small>{livingHint}</small>
           <BudgetBar spent={w.living} limit={w.living_limit} />
         </Link>
-        <Link href="/installments">
-          <span>할부 예정</span>
-          <strong>{formatWon(w.installment_due)}</strong>
-          <small>이번 달 결제 예정</small>
+        <Link href="/cash?entry=fixed#fixed-expenses">
+          <span>이번 달 고정지출</span>
+          <strong>{formatWon(fixed.total)}</strong>
+          <small>{fixed.items.length === 0 ? "등록된 일정 없음" : `${fixed.items.map((item) => `${item.due_day}일`).slice(0, 3).join(" · ")} 결제 예정`}</small>
         </Link>
       </section>
 
-      <section className="split-2">
-        <article className="panel">
+      <section className="panel profit-surface">
           <div className="dash-head">
-            <h3>당근 수익 변화</h3>
+            <div>
+              <h3>판매 수익 변화</h3>
+              <p className="chart-sub">선을 누르거나 좌우 화살표로 해당 지점의 수익을 확인합니다.</p>
+            </div>
             <Link href="/daangn">전용 보기</Link>
           </div>
-          <div className="widget-grid">
-            <div>
-              <p className="label">오늘 vs 어제</p>
-              <p className={`amount ${change.day.current < 0 ? "neg" : "pos"}`}>
-                {formatWon(change.day.current)}
-              </p>
-              <p className={`hint delta ${change.day.delta < 0 ? "neg" : "pos"}`}>
-                {formatPct(change.day.pct)} · 어제 {formatWon(change.day.previous)}
-              </p>
-            </div>
-            <div>
-              <p className="label">이번 주 vs 지난 주</p>
-              <p className={`amount ${change.week.current < 0 ? "neg" : "pos"}`}>
-                {formatWon(change.week.current)}
-              </p>
-              <p className={`hint delta ${change.week.delta < 0 ? "neg" : "pos"}`}>
-                {formatPctWhole(change.week.pct)} · 지난 주 {formatWon(change.week.previous)}
-              </p>
-            </div>
-          </div>
           <SparkArea points={profitSeries} />
-        </article>
-
-        <article className="panel">
-          <div className="dash-head">
-            <h3>전체 자산</h3>
-            <div className="seg">
-              <Link className={grain === "day" ? "on" : undefined} href={grainHref("day")}>
-                일
-              </Link>
-              <Link className={grain === "week" ? "on" : undefined} href={grainHref("week")}>
-                주
-              </Link>
-              <Link className={grain === "month" ? "on" : undefined} href={grainHref("month")}>
-                월
-              </Link>
-            </div>
-          </div>
-          <p className="hint">
-            현금 {formatWon(asset.latest.cash)} + 재고 {formatWon(asset.latest.inventory)}
-          </p>
-          <SparkArea points={asset.points.map((p) => ({ key: p.key, label: p.label, value: p.total }))} tone="ink" />
-          {asset.opening.amount === 0 ? (
-            <p className="note-callout">
-              기초 현금을 <Link href="/settings">설정</Link>에 넣으면 절대 자산이 맞습니다. 지금은
-              적어 둔 내역 합 + 재고 원가입니다.
-            </p>
-          ) : null}
-        </article>
       </section>
 
       <section className="split-2">

@@ -42,5 +42,5 @@ export async function applySchema(): Promise<PGlite> {
   );
 }
 
-export const TRUNCATE_SQL = `TRUNCATE txns, installments, deals, import_batches, month_budgets, tags, settings
+export const TRUNCATE_SQL = `TRUNCATE txns, installments, deals, import_batches, month_budgets, fixed_expenses, tags, settings
        RESTART IDENTITY CASCADE`;

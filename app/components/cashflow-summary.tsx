@@ -1,29 +1,49 @@
 import { formatWon } from "@/lib/money";
 
 export function CashflowSummary({
-  inflow,
-  outflow,
-  net,
-  profit,
+  salesProfit,
+  otherIncome,
+  totalProfit,
+  personalExpense,
+  inventoryExpense,
+  totalExpense,
+  wealthChange,
   period,
 }: {
-  inflow: number;
-  outflow: number;
-  net: number;
-  profit: number;
+  salesProfit: number;
+  otherIncome: number;
+  totalProfit: number;
+  personalExpense: number;
+  inventoryExpense: number;
+  totalExpense: number;
+  wealthChange: number;
   period: string;
 }) {
   const items = [
-    { label: "총수입", value: inflow, tone: "pos", hint: "확정된 전체 계좌 유입" },
-    { label: "총지출", value: outflow, tone: "neg", hint: "확정된 전체 계좌 유출" },
-    { label: "순현금흐름", value: net, tone: net < 0 ? "neg" : "pos", hint: "총수입 − 총지출" },
-    { label: "실현수익", value: profit, tone: profit < 0 ? "neg" : "pos", hint: "판매금 − 원가와 비용" },
+    {
+      label: "실현수익",
+      value: totalProfit,
+      tone: totalProfit < 0 ? "neg" : "pos",
+      hint: `판매 ${formatWon(salesProfit)} + 기타수입 ${formatWon(otherIncome)}`,
+    },
+    {
+      label: "총 지출",
+      value: totalExpense,
+      tone: "neg",
+      hint: `생활·카드·기타 ${formatWon(personalExpense)} + 미판매 매입 ${formatWon(inventoryExpense)}`,
+    },
+    {
+      label: "최종 재산 변화",
+      value: wealthChange,
+      tone: wealthChange < 0 ? "neg" : "pos",
+      hint: "실현수익 − 총 지출",
+    },
   ] as const;
 
   return (
-    <section className="cashflow-summary" aria-label={`${period} 현금흐름 요약`}>
+    <section className="cashflow-summary" aria-label={`${period} 손익 요약`}>
       <header>
-        <span>현금흐름</span>
+        <span>이번 달 핵심 손익</span>
         <strong>{period}</strong>
       </header>
       <div className="cashflow-metrics">

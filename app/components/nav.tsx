@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 type IconName = "home" | "chart" | "box" | "plus" | "wallet" | "card" | "upload" | "settings" | "help";
 
@@ -39,10 +39,21 @@ const SIDE_GROUPS: ReadonlyArray<{
 
 const QUICK_ACTIONS: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
   { href: "/deals/new", label: "매입 등록", icon: "box" },
-  { href: "/cash#cash-living", label: "생활비", icon: "wallet" },
-  { href: "/cash#cash-card-bill", label: "카드대금", icon: "card" },
-  { href: "/import", label: "가져오기", icon: "upload" },
+  { href: "/cash?entry=living#cash-entry", label: "생활비", icon: "wallet" },
+  { href: "/cash?entry=income#cash-entry", label: "기타 수입", icon: "chart" },
+  { href: "/cash?entry=card#cash-entry", label: "카드 대금", icon: "card" },
+  { href: "/cash?entry=fixed#cash-entry", label: "고정지출", icon: "settings" },
 ];
+
+const QUICK_ANGLES = [-160, -125, -90, -55, -20] as const;
+const QUICK_RADIUS = 148;
+
+function normalizeAngle(value: number): number {
+  let angle = value;
+  while (angle > 180) angle -= 360;
+  while (angle < -180) angle += 360;
+  return angle;
+}
 
 function isActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
@@ -97,10 +108,24 @@ export function TabBar() {
 export function QuickActionMenu() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [rotation, setRotation] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const rotationRef = useRef(0);
+  const velocityRef = useRef(0);
+  const frameRef = useRef<number | null>(null);
+  const dragRef = useRef<{ pointerId: number; angle: number; distance: number } | null>(null);
+  const suppressClickRef = useRef(false);
 
-  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    setOpen(false);
+    setRotation(0);
+    rotationRef.current = 0;
+  }, [pathname]);
+
+  useEffect(() => () => {
+    if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -122,15 +147,123 @@ export function QuickActionMenu() {
     };
   }, [open]);
 
+  function updateRotation(value: number) {
+    rotationRef.current = value;
+    setRotation(value);
+  }
+
+  function springHome() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      velocityRef.current = 0;
+      updateRotation(0);
+      return;
+    }
+    const tick = () => {
+      let value = rotationRef.current;
+      let velocity = velocityRef.current;
+      velocity += (0 - value) * 0.16;
+      velocity *= 0.72;
+      value += velocity;
+      if (Math.abs(value) < 0.05 && Math.abs(velocity) < 0.05) {
+        velocityRef.current = 0;
+        updateRotation(0);
+        frameRef.current = null;
+        return;
+      }
+      velocityRef.current = velocity;
+      updateRotation(value);
+      frameRef.current = requestAnimationFrame(tick);
+    };
+    frameRef.current = requestAnimationFrame(tick);
+  }
+
+  function pointerAngle(event: ReactPointerEvent<HTMLDivElement>): number {
+    const trigger = triggerRef.current?.getBoundingClientRect();
+    if (!trigger) return 0;
+    const centerX = trigger.left + trigger.width / 2;
+    const centerY = trigger.top + trigger.height / 2;
+    return Math.atan2(event.clientY - centerY, event.clientX - centerX) * (180 / Math.PI);
+  }
+
+  function handleOrbitDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    velocityRef.current = 0;
+    dragRef.current = { pointerId: event.pointerId, angle: pointerAngle(event), distance: 0 };
+  }
+
+  function handleOrbitMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const angle = pointerAngle(event);
+    const delta = normalizeAngle(angle - drag.angle);
+    drag.angle = angle;
+    drag.distance += Math.abs(delta);
+    if (drag.distance > 2 && !event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    velocityRef.current = delta;
+    updateRotation(Math.max(-24, Math.min(24, rotationRef.current + delta)));
+  }
+
+  function handleOrbitEnd(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    suppressClickRef.current = drag.distance > 7;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    springHome();
+    window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+  }
+
   return (
     <div className={`quick-dial ${open ? "is-open" : ""}`} ref={rootRef}>
-      <div className="quick-dial-menu" id="quick-actions" role="menu" aria-label="빠른 기록">
-        {QUICK_ACTIONS.map((item) => (
-          <Link key={item.href} href={item.href} role="menuitem" tabIndex={open ? 0 : -1} onClick={() => setOpen(false)}>
+      {open ? (
+        <button
+          className="quick-dial-backdrop"
+          type="button"
+          tabIndex={-1}
+          aria-label="빠른 기록 닫기"
+          onClick={() => setOpen(false)}
+        />
+      ) : null}
+      <div
+        className="quick-dial-menu"
+        id="quick-actions"
+        role="menu"
+        aria-label="빠른 기록"
+        onPointerDown={handleOrbitDown}
+        onPointerMove={handleOrbitMove}
+        onPointerUp={handleOrbitEnd}
+        onPointerCancel={handleOrbitEnd}
+      >
+        {QUICK_ACTIONS.map((item, index) => {
+          const angle = (QUICK_ANGLES[index]! + rotation) * (Math.PI / 180);
+          const style = {
+            "--dial-x": `${(Math.cos(angle) * QUICK_RADIUS).toFixed(3)}px`,
+            "--dial-y": `${(Math.sin(angle) * QUICK_RADIUS).toFixed(3)}px`,
+          } as CSSProperties;
+          return <Link
+            key={item.href}
+            href={item.href}
+            role="menuitem"
+            tabIndex={open ? 0 : -1}
+            style={style}
+            onClick={(event) => {
+              if (suppressClickRef.current) {
+                event.preventDefault();
+                return;
+              }
+              setOpen(false);
+            }}
+          >
             <span className="quick-action-icon"><NavIcon name={item.icon} /></span>
             <span>{item.label}</span>
-          </Link>
-        ))}
+          </Link>;
+        })}
+        <span className="quick-dial-hint" aria-hidden="true">돌려서 선택</span>
       </div>
       <button
         className="quick-dial-trigger"
