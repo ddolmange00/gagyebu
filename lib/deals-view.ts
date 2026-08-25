@@ -466,6 +466,7 @@ export type TxnFilters = {
   ym?: string;
   account?: string;
   category?: string;
+  categories?: readonly TxnRow["category"][];
   review_status?: TxnRow["reviewStatus"];
 };
 
@@ -517,6 +518,16 @@ export async function queryTxns(
       throw new Error("카테고리가 올바르지 않습니다.");
     }
     conds.push(eq(txns.category, filters.category as TxnRow["category"]));
+  } else if (filters.categories) {
+    if (
+      filters.categories.length === 0 ||
+      !filters.categories.every((category) =>
+        (TXN_CATEGORIES as readonly string[]).includes(category),
+      )
+    ) {
+      throw new Error("카테고리가 올바르지 않습니다.");
+    }
+    conds.push(inArray(txns.category, [...filters.categories]));
   }
   if (filters.review_status) {
     conds.push(eq(txns.reviewStatus, filters.review_status));

@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { QuickAddModal, type QuickAddAction } from "./quick-add-modal";
 
 type IconName = "home" | "chart" | "box" | "plus" | "wallet" | "card" | "upload" | "settings" | "help";
 
 const TABS: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
   { href: "/", label: "홈", icon: "home" },
+  { href: "/daangn", label: "통계", icon: "chart" },
   { href: "/deals", label: "상품", icon: "box" },
-  { href: "/cash", label: "현금", icon: "wallet" },
-  { href: "/settings", label: "설정", icon: "settings" },
+  { href: "/cash?ledger=personal", label: "생활", icon: "wallet" },
 ];
 
 const SIDE_GROUPS: ReadonlyArray<{
@@ -37,12 +38,12 @@ const SIDE_GROUPS: ReadonlyArray<{
   },
 ];
 
-const QUICK_ACTIONS: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
-  { href: "/deals/new", label: "매입 등록", icon: "box" },
-  { href: "/cash?entry=living#cash-entry", label: "생활비", icon: "wallet" },
-  { href: "/cash?entry=income#cash-entry", label: "기타 수입", icon: "chart" },
-  { href: "/cash?entry=card#cash-entry", label: "카드 대금", icon: "card" },
-  { href: "/cash?entry=fixed#cash-entry", label: "고정지출", icon: "settings" },
+const QUICK_ACTIONS: ReadonlyArray<{ id: QuickAddAction; label: string; icon: IconName }> = [
+  { id: "purchase", label: "상품 매입", icon: "box" },
+  { id: "living", label: "생활비", icon: "wallet" },
+  { id: "income", label: "외부 수입", icon: "chart" },
+  { id: "card", label: "카드 대금", icon: "card" },
+  { id: "fixed", label: "고정지출", icon: "settings" },
 ];
 
 const QUICK_ANGLES = [-160, -125, -90, -55, -20] as const;
@@ -56,9 +57,9 @@ function normalizeAngle(value: number): number {
 }
 
 function isActive(pathname: string, href: string): boolean {
-  if (href === "/") return pathname === "/";
-  if (href === "/deals/new") return pathname === href;
-  return pathname === href || pathname.startsWith(`${href}/`);
+  const hrefPath = href.split(/[?#]/, 1)[0]!;
+  if (hrefPath === "/") return pathname === "/";
+  return pathname === hrefPath || pathname.startsWith(`${hrefPath}/`);
 }
 
 export function SideNav() {
@@ -109,6 +110,8 @@ export function QuickActionMenu() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [rotation, setRotation] = useState(0);
+  const [selectedAction, setSelectedAction] = useState<QuickAddAction | null>(null);
+  const [savedMessage, setSavedMessage] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const rotationRef = useRef(0);
@@ -123,13 +126,19 @@ export function QuickActionMenu() {
     rotationRef.current = 0;
   }, [pathname]);
 
+  useEffect(() => {
+    if (!savedMessage) return;
+    const timeout = window.setTimeout(() => setSavedMessage(""), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [savedMessage]);
+
   useEffect(() => () => {
     if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
   }, []);
 
   useEffect(() => {
     if (!open) return;
-    const first = rootRef.current?.querySelector<HTMLAnchorElement>("[role='menuitem']");
+    const first = rootRef.current?.querySelector<HTMLButtonElement>("[data-quick-action]");
     first?.focus();
     const closeOutside = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
@@ -232,36 +241,41 @@ export function QuickActionMenu() {
       <div
         className="quick-dial-menu"
         id="quick-actions"
-        role="menu"
+        role="group"
         aria-label="빠른 기록"
         onPointerDown={handleOrbitDown}
         onPointerMove={handleOrbitMove}
         onPointerUp={handleOrbitEnd}
         onPointerCancel={handleOrbitEnd}
       >
+        <span
+          className="quick-dial-ring"
+          aria-hidden="true"
+          style={{ "--dial-rotation": `${rotation}deg` } as CSSProperties}
+        />
         {QUICK_ACTIONS.map((item, index) => {
           const angle = (QUICK_ANGLES[index]! + rotation) * (Math.PI / 180);
           const style = {
             "--dial-x": `${(Math.cos(angle) * QUICK_RADIUS).toFixed(3)}px`,
             "--dial-y": `${(Math.sin(angle) * QUICK_RADIUS).toFixed(3)}px`,
           } as CSSProperties;
-          return <Link
-            key={item.href}
-            href={item.href}
-            role="menuitem"
+          return <button
+            key={item.id}
+            type="button"
+            data-quick-action={item.id}
             tabIndex={open ? 0 : -1}
             style={style}
             onClick={(event) => {
               if (suppressClickRef.current) {
-                event.preventDefault();
                 return;
               }
               setOpen(false);
+              setSelectedAction(item.id);
             }}
           >
             <span className="quick-action-icon"><NavIcon name={item.icon} /></span>
             <span>{item.label}</span>
-          </Link>;
+          </button>;
         })}
         <span className="quick-dial-hint" aria-hidden="true">돌려서 선택</span>
       </div>
@@ -272,11 +286,21 @@ export function QuickActionMenu() {
         aria-label={open ? "빠른 기록 닫기" : "빠른 기록 열기"}
         aria-expanded={open}
         aria-controls="quick-actions"
-        aria-haspopup="menu"
         onClick={() => setOpen((value) => !value)}
       >
         <NavIcon name="plus" />
       </button>
+      {selectedAction ? (
+        <QuickAddModal
+          action={selectedAction}
+          onClose={() => {
+            setSelectedAction(null);
+            triggerRef.current?.focus();
+          }}
+          onSaved={setSavedMessage}
+        />
+      ) : null}
+      <p className="quick-save-status" role="status" aria-live="polite">{savedMessage}</p>
     </div>
   );
 }

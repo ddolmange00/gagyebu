@@ -7,6 +7,7 @@ export function cashTxnAnchor(id: string): string {
 
 export function cashLocation(opts: {
   ym?: string;
+  ledger?: "personal" | "business";
   account?: string;
   category?: string;
   edit?: string;
@@ -14,6 +15,7 @@ export function cashLocation(opts: {
 }): string {
   const params = new URLSearchParams();
   if (opts.ym) params.set("ym", opts.ym);
+  if (opts.ledger) params.set("ledger", opts.ledger);
   if (opts.account) params.set("account", opts.account);
   if (opts.category) params.set("category", opts.category);
   if (opts.edit) params.set("edit", opts.edit);

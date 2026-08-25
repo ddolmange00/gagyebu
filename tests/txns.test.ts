@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as postTxns } from "../app/api/txns/route";
 import * as schema from "../lib/db/schema";
 import { monthBudgets, txns } from "../lib/db/schema";
-import { queryDashboardWidgets } from "../lib/deals-view";
+import { queryDashboardWidgets, queryTxns } from "../lib/deals-view";
 import {
   deleteTxn,
   markSold,
@@ -201,6 +201,32 @@ describe("living + budget + toss outflow", () => {
     expect(w.unsold_inventory_outflow).toBe(41_000);
     expect(w.total_expense).toBe(61_000);
     expect(w.wealth_change).toBe(16_000);
+  });
+
+  it("separates personal ledger rows from product cash movements", async () => {
+    await purchaseDeal(lump(), { db });
+    await recordLiving(
+      { booked_at: "2026-08-12", amount: -20_000, account: "cash", memo: "생활비" },
+      { db },
+    );
+    await recordAdjust(
+      { booked_at: "2026-08-13", amount: 50_000, account: "transfer", memo: "외부 수입" },
+      { db },
+    );
+
+    const personal = await queryTxns(
+      { ym: "2026-08", categories: ["living", "card_bill", "adjust"], review_status: "posted" },
+      db,
+    );
+    const business = await queryTxns(
+      { ym: "2026-08", categories: ["flip_buy", "flip_sell", "flip_extra", "installment"], review_status: "posted" },
+      db,
+    );
+
+    expect(personal.txns.map((txn) => txn.category).sort()).toEqual(["adjust", "living"]);
+    expect(personal.sums).toMatchObject({ inflow: 50_000, outflow: 20_000, net: 30_000 });
+    expect(business.txns.map((txn) => txn.category)).toEqual(["flip_buy"]);
+    expect(business.sums).toMatchObject({ inflow: 0, outflow: 93_000, net: -93_000 });
   });
 
   it("updateTxn keeps the same id", async () => {

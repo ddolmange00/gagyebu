@@ -9,7 +9,6 @@ import {
   type TxnJson,
 } from "@/lib/deals-view";
 import { ConfirmSubmitButton } from "@/app/components/confirm-submit-button";
-import { QuickEntryForm, type QuickEntryMode } from "@/app/components/quick-entry-form";
 import { queryLivingByTag } from "@/lib/analytics";
 import { queryFixedExpenses } from "@/lib/fixed-expenses";
 import { formatWon } from "@/lib/money";
@@ -17,32 +16,41 @@ import { isAccount, isUuid, isYm } from "@/lib/posting";
 import { listTags } from "@/lib/tags";
 import { todayKst } from "@/lib/ym";
 import { DonutChart } from "@/app/components/spark-chart";
-import { CashflowSummary } from "@/app/components/cashflow-summary";
 import { CASH_LEDGER_ANCHOR, cashLocation, cashTxnAnchor, LIVING_BUDGET_ANCHOR } from "@/lib/cash-navigation";
 
 export const dynamic = "force-dynamic";
 
+type LedgerMode = "personal" | "business";
+
+const LEDGER_CATEGORIES = {
+  personal: ["living", "card_bill", "adjust"],
+  business: ["flip_buy", "flip_sell", "flip_extra", "installment"],
+} as const;
+
 export default async function CashPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ym?: string; account?: string; category?: string; error?: string; edit?: string; entry?: string }>;
+  searchParams: Promise<{ ym?: string; ledger?: string; account?: string; category?: string; error?: string; edit?: string }>;
 }) {
   const sp = await searchParams;
-  const { date, ym: thisYm } = todayKst();
+  const { ym: thisYm } = todayKst();
   const ym = sp.ym && isYm(sp.ym) ? sp.ym : thisYm;
+  const ledger: LedgerMode = sp.ledger === "business" ? "business" : "personal";
+  const ledgerCategories = LEDGER_CATEGORIES[ledger];
   const account = sp.account && isAccount(sp.account) ? sp.account : undefined;
   const category =
-    sp.category && (TXN_CATEGORIES as readonly string[]).includes(sp.category)
+    sp.category && (ledgerCategories as readonly string[]).includes(sp.category)
       ? sp.category
       : undefined;
-  const entryModes: readonly QuickEntryMode[] = ["living", "income", "card", "fixed"];
-  const entryMode: QuickEntryMode = entryModes.includes(sp.entry as QuickEntryMode)
-    ? (sp.entry as QuickEntryMode)
-    : "living";
 
   const [w, { txns, sums }, livingTags, livingBreakdown, fixed] = await Promise.all([
     queryDashboardWidgets(ym),
-    queryTxns({ ym, account, category, review_status: "posted" }),
+    queryTxns({
+      ym,
+      account,
+      ...(category ? { category } : { categories: ledgerCategories }),
+      review_status: "posted",
+    }),
     listTags("living"),
     queryLivingByTag(ym),
     queryFixedExpenses(ym),
@@ -55,14 +63,22 @@ export default async function CashPage({
       : remaining != null && remaining >= 0
         ? `한도 ${formatWon(w.living_limit)} · 잔여 ${formatWon(remaining)}`
         : `한도 ${formatWon(w.living_limit)} · 초과 ${formatWon(w.living - (w.living_limit ?? 0))}`;
+  const isPersonal = ledger === "personal";
+  const ledgerTitle = isPersonal ? "생활 장부" : "상품 자금";
+  const ledgerDescription = isPersonal
+    ? "생활비·카드 대금·외부 수입만 모아 봅니다. 상품 매입과 판매대금은 제외합니다."
+    : "상품 매입·추가 비용·할부·판매대금만 모아 봅니다. 이 화면의 차액은 현금 이동이며 판매 수익은 상품 통계에서 확인합니다.";
+  const categoryOptions = TXN_CATEGORIES.filter((value) =>
+    (ledgerCategories as readonly string[]).includes(value),
+  );
 
   return (
     <main>
       <div className="page-head">
         <div>
           <p className="eyebrow">{ym} · 확정 거래 기준</p>
-          <h2>현금 원장</h2>
-          <p className="page-sub">모든 계좌의 수입과 지출을 한 흐름으로 봅니다.</p>
+          <h2>{ledgerTitle}</h2>
+          <p className="page-sub">{ledgerDescription}</p>
         </div>
         <Link className="ghost-btn" href="/import">
           미확정 내역 검토
@@ -70,16 +86,31 @@ export default async function CashPage({
       </div>
       {sp.error ? <p className="err">{sp.error}</p> : null}
 
-      <CashflowSummary
-        salesProfit={w.realized_pnl}
-        otherIncome={w.other_income}
-        totalProfit={w.total_profit}
-        personalExpense={w.personal_expense}
-        inventoryExpense={w.unsold_inventory_outflow}
-        totalExpense={w.total_expense}
-        wealthChange={w.wealth_change}
-        period={`${ym} 월간`}
-      />
+      <nav className="ledger-tabs" aria-label="장부 구분">
+        <Link className={isPersonal ? "on" : undefined} href={`/cash?ym=${ym}&ledger=personal`}>
+          생활 장부
+          <small>생활비 · 외부 수입</small>
+        </Link>
+        <Link className={!isPersonal ? "on" : undefined} href={`/cash?ym=${ym}&ledger=business`}>
+          상품 자금
+          <small>매입 · 판매대금</small>
+        </Link>
+      </nav>
+
+      <section className="ledger-summary" aria-label={`${ledgerTitle} 요약`}>
+        <div>
+          <span>{isPersonal ? "외부 수입" : "판매 유입"}</span>
+          <strong className="pos">{formatWon(sums.inflow)}</strong>
+        </div>
+        <div>
+          <span>{isPersonal ? "실제 지출" : "매입·할부 지출"}</span>
+          <strong className="neg">{formatWon(sums.outflow)}</strong>
+        </div>
+        <div>
+          <span>자금 차액</span>
+          <strong className={sums.net < 0 ? "neg" : "pos"}>{sums.net >= 0 ? "+" : ""}{formatWon(sums.net)}</strong>
+        </div>
+      </section>
 
       <div className="cash-workspace">
         <section className="recent-block cash-ledger" id={CASH_LEDGER_ANCHOR}>
@@ -90,6 +121,7 @@ export default async function CashPage({
             </div>
           </div>
           <form className="filter-card cash-filter" method="get" action="/cash">
+            <input type="hidden" name="ledger" value={ledger} />
             <label>
               연월
               <input name="ym" type="month" defaultValue={ym} />
@@ -105,7 +137,7 @@ export default async function CashPage({
               종류
               <select name="category" defaultValue={category ?? ""}>
                 <option value="">전체</option>
-                {TXN_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+                {categoryOptions.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
               </select>
             </label>
             <button className="ghost-btn" type="submit">내역 적용</button>
@@ -113,7 +145,7 @@ export default async function CashPage({
           {txns.length === 0 ? (
             <div className="empty-state">
               <strong>조건에 맞는 확정 내역이 없습니다.</strong>
-              <p>필터를 바꾸거나 아래 빠른 기록에서 새 내역을 추가하십시오.</p>
+              <p>필터를 바꾸거나 화면 아래 + 버튼에서 새 내역을 추가하십시오.</p>
             </div>
           ) : (
             <div className="table-wrap">
@@ -130,8 +162,8 @@ export default async function CashPage({
                       txn={t}
                       livingTags={livingTags.map((tag) => ({ id: tag.id, name: tag.name }))}
                       editing={Boolean(sp.edit && isUuid(sp.edit) && sp.edit === t.id)}
-                      listHref={cashLocation({ ym, account, category, anchor: cashTxnAnchor(t.id) })}
-                      editHref={cashLocation({ ym, account, category, edit: t.id, anchor: cashTxnAnchor(t.id) })}
+                      listHref={cashLocation({ ym, ledger, account, category, anchor: cashTxnAnchor(t.id) })}
+                      editHref={cashLocation({ ym, ledger, account, category, edit: t.id, anchor: cashTxnAnchor(t.id) })}
                     />
                   ))}
                 </tbody>
@@ -140,14 +172,9 @@ export default async function CashPage({
           )}
         </section>
 
-        <aside className="cash-side" aria-label="현금 원장 보조 작업">
-          <QuickEntryForm
-            defaultDate={date}
-            defaultYm={ym}
-            initialMode={entryMode}
-            livingTags={livingTags.map((tag) => ({ id: tag.id, name: tag.name }))}
-          />
-
+        <aside className="cash-side" aria-label={`${ledgerTitle} 보조 정보`}>
+          {isPersonal ? (
+          <>
           <form className="form-card" id={LIVING_BUDGET_ANCHOR} method="post" action={`/api/budgets/${ym}`}>
             <div><h3>생활비 한도</h3><p className="muted">{formatWon(w.living)} 사용 · {livingHint}</p></div>
             <div className="form-row">
@@ -205,6 +232,18 @@ export default async function CashPage({
             <p className="chart-sub">{ym} 확정 생활비의 태그별 비율</p>
             <DonutChart items={livingBreakdown.map((t) => ({ label: t.tag_name, value: t.amount }))} total={w.living} />
           </section>
+          </>
+          ) : (
+            <section className="panel ledger-guide">
+              <p className="eyebrow">상품 장부 기준</p>
+              <h3>판매 수익과 현금 이동은 다릅니다</h3>
+              <p>이곳에는 판매대금 전체와 매입 결제가 표시됩니다. 실제 수익은 판매금액에서 원가·배송비·추가비용·판매수수료를 뺀 값입니다.</p>
+              <div className="form-actions">
+                <Link className="primary-btn" href="/deals">상품 목록</Link>
+                <Link className="ghost-btn" href="/daangn">판매 통계</Link>
+              </div>
+            </section>
+          )}
         </aside>
       </div>
     </main>

@@ -1,13 +1,12 @@
 import Link from "next/link";
 import { BudgetBar, DonutChart, SparkArea } from "@/app/components/spark-chart";
 import { CashflowSummary } from "@/app/components/cashflow-summary";
+import { AssetTrendCard } from "@/app/components/asset-trend-card";
 import {
   queryAssetSeries,
   queryDaangnDashboard,
   queryDaangnProfitSeries,
   queryLivingByTag,
-  isGrain,
-  type Grain,
 } from "@/lib/analytics";
 import { queryDashboardWidgets, STATUS_LABEL } from "@/lib/deals-view";
 import { queryFixedExpenses } from "@/lib/fixed-expenses";
@@ -16,17 +15,13 @@ import { todayKst } from "@/lib/ym";
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ grain?: string }>;
-}) {
-  const { grain: grainRaw } = await searchParams;
-  const grain: Grain = isGrain(grainRaw) ? grainRaw : "day";
+export default async function DashboardPage() {
   const { date, ym } = todayKst();
-  const [w, asset, profitSeries, livingTags, daangn, fixed] = await Promise.all([
+  const [w, assetDay, assetWeek, assetMonth, profitSeries, livingTags, daangn, fixed] = await Promise.all([
     queryDashboardWidgets(ym),
-    queryAssetSeries(date, grain),
+    queryAssetSeries(date, "day"),
+    queryAssetSeries(date, "week"),
+    queryAssetSeries(date, "month"),
     queryDaangnProfitSeries(date, "day"),
     queryLivingByTag(ym),
     queryDaangnDashboard(date),
@@ -40,10 +35,6 @@ export default async function DashboardPage({
       : remaining != null && remaining >= 0
         ? `한도 ${formatWon(w.living_limit)}`
         : `한도 ${formatWon(w.living_limit)} · 초과`;
-
-  const grainHref = (g: Grain) => (g === "day" ? "/" : `/?grain=${g}`);
-  const assetStart = asset.points[0]?.total ?? asset.latest.total;
-  const assetDelta = asset.latest.total - assetStart;
 
   return (
     <main>
@@ -74,36 +65,10 @@ export default async function DashboardPage({
         period={`${ym} 월간`}
       />
 
-      <section className="asset-surface" aria-label="전체 자산 추이">
-        <div className="asset-surface-head">
-          <div>
-            <span>전체 자산</span>
-            <strong>{formatWon(asset.latest.total)}</strong>
-            <small>
-              현금 {formatWon(asset.latest.cash)} + 보유 재고 {formatWon(asset.latest.inventory)}
-            </small>
-          </div>
-          <div className="asset-range">
-            <span className={assetDelta < 0 ? "neg" : "pos"}>
-              선택 구간 {assetDelta >= 0 ? "+" : ""}{formatWon(assetDelta)}
-            </span>
-            <div className="seg" aria-label="자산 조회 기간">
-              <Link className={grain === "day" ? "on" : undefined} href={grainHref("day")}>일</Link>
-              <Link className={grain === "week" ? "on" : undefined} href={grainHref("week")}>주</Link>
-              <Link className={grain === "month" ? "on" : undefined} href={grainHref("month")}>월</Link>
-            </div>
-          </div>
-        </div>
-        <SparkArea
-          points={asset.points.map((point) => ({ key: point.key, label: point.label, value: point.total }))}
-          tone="ink"
-        />
-        {asset.opening.amount === 0 ? (
-          <p className="note-callout">
-            기초 현금을 <Link href="/settings">설정</Link>하면 전체 자산의 절대값이 정확해집니다.
-          </p>
-        ) : null}
-      </section>
+      <AssetTrendCard
+        series={{ day: assetDay, week: assetWeek, month: assetMonth }}
+        openingAmount={assetDay.opening.amount}
+      />
 
       <section className="operating-summary" aria-label="운영 상태">
         <Link href="/deals?status=purchased">
@@ -111,13 +76,13 @@ export default async function DashboardPage({
           <strong>{formatWon(w.inventory_cost)}</strong>
           <small>아직 판매되지 않은 재고</small>
         </Link>
-        <Link href="/cash">
+        <Link href="/cash?ledger=personal">
           <span>생활비</span>
           <strong>{formatWon(w.living)}</strong>
           <small>{livingHint}</small>
           <BudgetBar spent={w.living} limit={w.living_limit} />
         </Link>
-        <Link href="/cash?entry=fixed#fixed-expenses">
+        <Link href="/cash?ledger=personal#fixed-expenses">
           <span>이번 달 고정지출</span>
           <strong>{formatWon(fixed.total)}</strong>
           <small>{fixed.items.length === 0 ? "등록된 일정 없음" : `${fixed.items.map((item) => `${item.due_day}일`).slice(0, 3).join(" · ")} 결제 예정`}</small>

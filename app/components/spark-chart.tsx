@@ -54,9 +54,10 @@ export function SparkArea({
   tone?: "accent" | "ink";
   unit?: "won" | "percent";
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const w = chartPlotWidth(points.length);
-  const [activeIndex, setActiveIndex] = useState(Math.max(0, points.length - 1));
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [viewport, setViewport] = useState({ left: 0, width: CHART_BASE_WIDTH });
 
   useEffect(() => {
@@ -67,7 +68,15 @@ export function SparkArea({
     }
   }, [points.length, w]);
 
-  useEffect(() => setActiveIndex(Math.max(0, points.length - 1)), [points]);
+  useEffect(() => setActiveIndex(null), [points]);
+
+  useEffect(() => {
+    const dismissSelection = (event: globalThis.PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setActiveIndex(null);
+    };
+    document.addEventListener("pointerdown", dismissSelection);
+    return () => document.removeEventListener("pointerdown", dismissSelection);
+  }, []);
 
   if (points.length === 0) {
     return <p className="empty-note">아직 그릴 값이 없습니다.</p>;
@@ -92,7 +101,9 @@ export function SparkArea({
   const zeroY = pad.t + innerH - ((0 - min) / span) * innerH;
   const line = xy.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
   const area = `${line} L${xy[xy.length - 1]!.x.toFixed(1)},${zeroY.toFixed(1)} L${xy[0]!.x.toFixed(1)},${zeroY.toFixed(1)} Z`;
-  const selected = xy[Math.min(activeIndex, xy.length - 1)]!;
+  const fallbackIndex = xy.length - 1;
+  const selectedIndex = activeIndex ?? fallbackIndex;
+  const selected = xy[Math.min(selectedIndex, fallbackIndex)]!;
   const stroke = tone === "accent" ? "var(--accent)" : "var(--ink)";
 
   const ticks = scrollable
@@ -116,17 +127,25 @@ export function SparkArea({
   }
 
   function handleKeyDown(event: KeyboardEvent<SVGSVGElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setActiveIndex(null);
+      return;
+    }
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") {
       return;
     }
     event.preventDefault();
     if (event.key === "Home") setActiveIndex(0);
     else if (event.key === "End") setActiveIndex(xy.length - 1);
-    else setActiveIndex((index) => Math.max(0, Math.min(xy.length - 1, index + (event.key === "ArrowLeft" ? -1 : 1))));
+    else setActiveIndex((index) => {
+      const current = index ?? fallbackIndex;
+      return Math.max(0, Math.min(xy.length - 1, current + (event.key === "ArrowLeft" ? -1 : 1)));
+    });
   }
 
   return (
-    <div className="chart-wrap">
+    <div className="chart-wrap" ref={rootRef}>
       {scrollable ? <p className="chart-scroll-hint">최근 구간 · 좌우로 밀어 과거 보기</p> : null}
       <div
         className="chart-scroll"
@@ -140,7 +159,7 @@ export function SparkArea({
           viewBox={`0 0 ${w} ${height}`}
           role="group"
           tabIndex={0}
-          aria-label={`추이 그래프. 선택 ${selected.label}, ${selectedValue}. 좌우 화살표로 값을 확인할 수 있습니다.`}
+          aria-label={`추이 그래프. ${activeIndex == null ? "선택 없음" : `선택 ${selected.label}, ${selectedValue}`}. 좌우 화살표로 값을 확인하고 Escape로 선택을 해제할 수 있습니다.`}
           onPointerDown={(event) => {
             event.currentTarget.setPointerCapture(event.pointerId);
             selectFromPointer(event);
@@ -165,16 +184,20 @@ export function SparkArea({
           />
           <path d={area} className={`chart-fill chart-fill-${tone}`} />
           <path d={line} className="chart-line" stroke={stroke} />
-          <line className="chart-crosshair" x1={selected.x} x2={selected.x} y1={pad.t} y2={zeroY} />
-          <circle className="chart-selected-halo" cx={selected.x} cy={selected.y} r="8" />
-          <circle cx={selected.x} cy={selected.y} r="4.5" fill={stroke} />
-          <g className="chart-tooltip" aria-hidden="true">
-            <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height="38" rx="8" />
-            <text x={tooltipX + 10} y={tooltipY + 15}>
-              <tspan>{selected.label}</tspan>
-              <tspan x={tooltipX + 10} dy="15" className="chart-tooltip-value">{selectedValue}</tspan>
-            </text>
-          </g>
+          {activeIndex != null ? (
+            <>
+              <line className="chart-crosshair" x1={selected.x} x2={selected.x} y1={pad.t} y2={zeroY} />
+              <circle className="chart-selected-halo" cx={selected.x} cy={selected.y} r="8" />
+              <circle cx={selected.x} cy={selected.y} r="4.5" fill={stroke} />
+              <g className="chart-tooltip" aria-hidden="true">
+                <rect x={tooltipX} y={tooltipY} width={tooltipWidth} height="38" rx="8" />
+                <text x={tooltipX + 10} y={tooltipY + 15}>
+                  <tspan>{selected.label}</tspan>
+                  <tspan x={tooltipX + 10} dy="15" className="chart-tooltip-value">{selectedValue}</tspan>
+                </text>
+              </g>
+            </>
+          ) : null}
           {ticks.map((t, index) => (
             <text
               key={t.key}
@@ -189,7 +212,7 @@ export function SparkArea({
         </svg>
       </div>
       <p className="chart-last">
-        선택 {selected.label} · {selectedValue}
+        {activeIndex == null ? "최근" : "선택"} {selected.label} · {selectedValue}
       </p>
     </div>
   );

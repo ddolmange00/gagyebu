@@ -12,12 +12,13 @@ describe("cash navigation", () => {
     expect(
       cashLocation({
         ym: "2026-08",
+        ledger: "personal",
         account: "cash",
         category: "living",
         edit: id,
         anchor: cashTxnAnchor(id),
       }),
-    ).toBe(`/cash?ym=2026-08&account=cash&category=living&edit=${id}#txn-${id}`);
+    ).toBe(`/cash?ym=2026-08&ledger=personal&account=cash&category=living&edit=${id}#txn-${id}`);
   });
 
   it("anchors budget and ledger mutations to their working sections", () => {
