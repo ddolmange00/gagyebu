@@ -1652,27 +1652,31 @@ textarea {
   background: var(--bg);
 }
 
-.period-tabs a {
+.period-tabs :is(a, button) {
   position: relative;
   min-height: 2.75rem;
   display: grid;
   place-items: center;
   padding: var(--space-sm) var(--space-md);
+  border: 0;
   border-radius: 8px;
+  background: transparent;
   color: var(--muted);
+  cursor: pointer;
+  font: inherit;
   font-size: var(--text-secondary);
   font-weight: 600;
   text-decoration: none;
   transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
-.period-tabs a.on {
+.period-tabs :is(a, button).on {
   background: #fff;
   color: var(--ink);
   box-shadow: 0 1px 2px rgba(21, 23, 25, 0.08);
 }
 
-.period-tabs a.on::after {
+.period-tabs :is(a, button).on::after {
   content: "";
   position: absolute;
   left: 25%;
@@ -2485,26 +2489,44 @@ textarea {
 }
 
 .quick-dial-menu {
-  bottom: 2.9rem;
+  bottom: 3rem;
   z-index: 2;
+  width: 18rem;
+  height: 12.5rem;
+  overflow: hidden;
+  outline: 0;
 }
 
 .quick-dial-ring {
   --dial-rotation: 0deg;
   position: absolute;
   left: 50%;
-  bottom: -9.25rem;
+  bottom: -7.75rem;
   z-index: 0;
-  width: 18.5rem;
-  height: 18.5rem;
-  border: 1px dashed color-mix(in srgb, var(--accent) 46%, var(--line));
+  width: 15.5rem;
+  height: 15.5rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
   border-radius: 50%;
-  clip-path: inset(0 0 50% 0);
-  background: radial-gradient(circle, transparent 64%, color-mix(in srgb, #fff 80%, transparent) 65% 71%, transparent 72%);
+  background: color-mix(in srgb, #fff 28%, transparent);
+  box-shadow: 0 -8px 30px rgba(26, 31, 36, 0.035);
   opacity: 0;
   transform: translateX(-50%) rotate(var(--dial-rotation)) scale(0.72);
   transition: opacity 150ms ease-out, transform 230ms var(--ease-out);
   pointer-events: none;
+  will-change: transform;
+}
+
+.quick-dial-ring::after {
+  content: "";
+  position: absolute;
+  top: -2.5px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 38%, #fff);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 7%, transparent);
+  transform: translateX(-50%);
 }
 
 .quick-dial.is-open .quick-dial-ring {
@@ -2512,9 +2534,16 @@ textarea {
   transform: translateX(-50%) rotate(var(--dial-rotation)) scale(1);
 }
 
+.quick-dial-menu:focus-visible .quick-dial-ring {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent), 0 -8px 30px rgba(26, 31, 36, 0.035);
+}
+
 .quick-dial-menu button[data-quick-action] {
   --dial-x: 0px;
   --dial-y: 0px;
+  --dial-opacity: 1;
+  --dial-scale: 1;
   position: absolute;
   left: 50%;
   bottom: 0;
@@ -2543,9 +2572,19 @@ textarea {
 }
 
 .quick-dial.is-open .quick-dial-menu button[data-quick-action] {
-  opacity: 1;
-  transform: translate(calc(-50% + var(--dial-x)), var(--dial-y)) scale(1);
+  opacity: var(--dial-opacity);
+  transform: translate(calc(-50% + var(--dial-x)), var(--dial-y)) scale(var(--dial-scale));
   pointer-events: auto;
+}
+
+.quick-dial.is-open .quick-dial-menu button[data-quick-action][data-visible="false"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.quick-dial.is-moving .quick-dial-ring,
+.quick-dial.is-moving .quick-dial-menu button[data-quick-action] {
+  transition: none;
 }
 
 .quick-dial-menu button[data-quick-action]:focus-visible .quick-action-icon {
@@ -2562,7 +2601,7 @@ textarea {
   font-size: 0.7rem;
 }
 
-.quick-dial-hint { bottom: 1.35rem; }
+.quick-dial-hint { bottom: 1rem; }
 
 .quick-save-status {
   position: fixed;
@@ -2589,7 +2628,7 @@ textarea {
   inset: auto 0 0;
   width: min(100%, 38rem);
   max-width: none;
-  max-height: min(88dvh, 52rem);
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 0.5rem);
   margin: 0 auto;
   padding: 0;
   overflow: visible;
@@ -2605,7 +2644,9 @@ textarea {
 }
 
 .quick-add-sheet {
-  max-height: min(88dvh, 52rem);
+  max-width: 100%;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 0.5rem);
+  overflow-x: clip;
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
@@ -2651,8 +2692,10 @@ textarea {
 
 .quick-add-form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.7rem;
+  min-width: 0;
+  overflow-x: clip;
   padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
 }
 
@@ -2682,7 +2725,7 @@ textarea {
 .quick-add-form textarea { min-height: 4.5rem; resize: vertical; }
 .quick-add-wide,
 .quick-add-error,
-.quick-add-actions { grid-column: 1 / -1; }
+.quick-add-actions { grid-column: 1; }
 
 .quick-add-error {
   margin: 0;
@@ -2694,11 +2737,13 @@ textarea {
 }
 
 .quick-add-actions {
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
   padding-top: 0.2rem;
 }
+
+.quick-add-actions > * { min-width: 0; }
 
 @media (min-width: 640px) {
   .ledger-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -2718,14 +2763,19 @@ textarea {
     border-radius: 18px;
   }
   .quick-add-sheet { border-bottom: 1px solid var(--line); }
+  .quick-add-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quick-add-wide,
+  .quick-add-error,
+  .quick-add-actions { grid-column: 1 / -1; }
+  .quick-add-actions {
+    display: flex;
+    justify-content: flex-end;
+  }
 }
 
 @media (max-width: 380px) {
-  .quick-add-form { grid-template-columns: 1fr; }
-  .quick-add-wide,
-  .quick-add-error,
-  .quick-add-actions { grid-column: 1; }
-  .quick-add-actions > * { flex: 1; }
+  .quick-add-head { padding-inline: 0.8rem; }
+  .quick-add-form { padding-inline: 0.8rem; }
 }
 
 @media (min-width: 900px) {
@@ -2736,4 +2786,5 @@ textarea {
   .quick-dial.is-open .quick-dial-trigger { transform: none; }
   .quick-dial-ring,
   .quick-dial.is-open .quick-dial-ring { transform: translateX(-50%) scale(1); }
+  .quick-dial-menu button[data-quick-action] { transition-duration: 0.01ms; }
 }

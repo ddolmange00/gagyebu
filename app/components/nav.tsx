@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { QuickAddModal, type QuickAddAction } from "./quick-add-modal";
 
 type IconName = "home" | "chart" | "box" | "plus" | "wallet" | "card" | "upload" | "settings" | "help";
@@ -46,14 +53,25 @@ const QUICK_ACTIONS: ReadonlyArray<{ id: QuickAddAction; label: string; icon: Ic
   { id: "fixed", label: "고정지출", icon: "settings" },
 ];
 
-const QUICK_ANGLES = [-160, -125, -90, -55, -20] as const;
-const QUICK_RADIUS = 148;
+const QUICK_STEP = 360 / QUICK_ACTIONS.length;
+const QUICK_ANGLES = [-162, -90, -18, 54, 126] as const;
+const QUICK_RADIUS = 124;
 
 function normalizeAngle(value: number): number {
   let angle = value;
   while (angle > 180) angle -= 360;
   while (angle < -180) angle += 360;
   return angle;
+}
+
+function orbitPresentation(degrees: number): { visible: boolean; opacity: number; scale: number } {
+  const radians = normalizeAngle(degrees) * (Math.PI / 180);
+  const height = -Math.sin(radians);
+  return {
+    visible: height > 0.08,
+    opacity: Math.max(0.58, Math.min(1, 0.58 + height * 0.42)),
+    scale: Math.max(0.84, Math.min(1, 0.84 + height * 0.16)),
+  };
 }
 
 function isActive(pathname: string, href: string): boolean {
@@ -109,6 +127,7 @@ export function TabBar() {
 export function QuickActionMenu() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [selectedAction, setSelectedAction] = useState<QuickAddAction | null>(null);
   const [savedMessage, setSavedMessage] = useState("");
@@ -117,13 +136,17 @@ export function QuickActionMenu() {
   const rotationRef = useRef(0);
   const velocityRef = useRef(0);
   const frameRef = useRef<number | null>(null);
-  const dragRef = useRef<{ pointerId: number; angle: number; distance: number } | null>(null);
+  const dragRef = useRef<{ pointerId: number; angle: number; distance: number; time: number } | null>(null);
   const suppressClickRef = useRef(false);
 
   useEffect(() => {
+    if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
     setOpen(false);
+    setMoving(false);
     setRotation(0);
     rotationRef.current = 0;
+    velocityRef.current = 0;
   }, [pathname]);
 
   useEffect(() => {
@@ -137,9 +160,14 @@ export function QuickActionMenu() {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    const first = rootRef.current?.querySelector<HTMLButtonElement>("[data-quick-action]");
-    first?.focus();
+    if (!open) {
+      if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+      velocityRef.current = 0;
+      setMoving(false);
+      return;
+    }
+    rootRef.current?.querySelector<HTMLElement>(".quick-dial-menu")?.focus();
     const closeOutside = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -157,48 +185,54 @@ export function QuickActionMenu() {
   }, [open]);
 
   function updateRotation(value: number) {
-    rotationRef.current = value;
-    setRotation(value);
+    const normalized = normalizeAngle(value);
+    rotationRef.current = normalized;
+    setRotation(normalized);
   }
 
-  function springHome() {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  function coastOrbit() {
+    if (
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      || Math.abs(velocityRef.current) < 0.18
+    ) {
       velocityRef.current = 0;
-      updateRotation(0);
+      setMoving(false);
       return;
     }
     const tick = () => {
-      let value = rotationRef.current;
-      let velocity = velocityRef.current;
-      velocity += (0 - value) * 0.16;
-      velocity *= 0.72;
-      value += velocity;
-      if (Math.abs(value) < 0.05 && Math.abs(velocity) < 0.05) {
+      const velocity = velocityRef.current * 0.92;
+      if (Math.abs(velocity) < 0.04) {
         velocityRef.current = 0;
-        updateRotation(0);
         frameRef.current = null;
+        setMoving(false);
         return;
       }
       velocityRef.current = velocity;
-      updateRotation(value);
+      updateRotation(rotationRef.current + velocity);
       frameRef.current = requestAnimationFrame(tick);
     };
     frameRef.current = requestAnimationFrame(tick);
   }
 
   function pointerAngle(event: ReactPointerEvent<HTMLDivElement>): number {
-    const trigger = triggerRef.current?.getBoundingClientRect();
-    if (!trigger) return 0;
-    const centerX = trigger.left + trigger.width / 2;
-    const centerY = trigger.top + trigger.height / 2;
+    const menu = event.currentTarget.getBoundingClientRect();
+    const centerX = menu.left + menu.width / 2;
+    const centerY = menu.bottom;
     return Math.atan2(event.clientY - centerY, event.clientX - centerX) * (180 / Math.PI);
   }
 
   function handleOrbitDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
     if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
     velocityRef.current = 0;
-    dragRef.current = { pointerId: event.pointerId, angle: pointerAngle(event), distance: 0 };
+    setMoving(true);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      angle: pointerAngle(event),
+      distance: 0,
+      time: event.timeStamp,
+    };
   }
 
   function handleOrbitMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -206,13 +240,15 @@ export function QuickActionMenu() {
     if (!drag || drag.pointerId !== event.pointerId) return;
     const angle = pointerAngle(event);
     const delta = normalizeAngle(angle - drag.angle);
+    const elapsed = Math.max(8, Math.min(40, event.timeStamp - drag.time));
     drag.angle = angle;
+    drag.time = event.timeStamp;
     drag.distance += Math.abs(delta);
     if (drag.distance > 2 && !event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.setPointerCapture(event.pointerId);
     }
-    velocityRef.current = delta;
-    updateRotation(Math.max(-24, Math.min(24, rotationRef.current + delta)));
+    velocityRef.current = delta * (16.667 / elapsed);
+    updateRotation(rotationRef.current + delta);
   }
 
   function handleOrbitEnd(event: ReactPointerEvent<HTMLDivElement>) {
@@ -223,12 +259,22 @@ export function QuickActionMenu() {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    springHome();
+    coastOrbit();
     window.setTimeout(() => { suppressClickRef.current = false; }, 0);
   }
 
+  function handleOrbitKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    if (frameRef.current != null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    velocityRef.current = 0;
+    updateRotation(rotationRef.current + (event.key === "ArrowLeft" ? -QUICK_STEP : QUICK_STEP));
+  }
+
   return (
-    <div className={`quick-dial ${open ? "is-open" : ""}`} ref={rootRef}>
+    <div className={`quick-dial ${open ? "is-open" : ""} ${moving ? "is-moving" : ""}`} ref={rootRef}>
       {open ? (
         <button
           className="quick-dial-backdrop"
@@ -242,7 +288,9 @@ export function QuickActionMenu() {
         className="quick-dial-menu"
         id="quick-actions"
         role="group"
-        aria-label="빠른 기록"
+        aria-label="빠른 기록. 드래그하거나 좌우 화살표 키로 돌려 선택합니다."
+        tabIndex={open ? 0 : -1}
+        onKeyDown={handleOrbitKeyDown}
         onPointerDown={handleOrbitDown}
         onPointerMove={handleOrbitMove}
         onPointerUp={handleOrbitEnd}
@@ -254,16 +302,22 @@ export function QuickActionMenu() {
           style={{ "--dial-rotation": `${rotation}deg` } as CSSProperties}
         />
         {QUICK_ACTIONS.map((item, index) => {
-          const angle = (QUICK_ANGLES[index]! + rotation) * (Math.PI / 180);
+          const degrees = QUICK_ANGLES[index]! + rotation;
+          const angle = degrees * (Math.PI / 180);
+          const presentation = orbitPresentation(degrees);
           const style = {
             "--dial-x": `${(Math.cos(angle) * QUICK_RADIUS).toFixed(3)}px`,
             "--dial-y": `${(Math.sin(angle) * QUICK_RADIUS).toFixed(3)}px`,
+            "--dial-opacity": presentation.opacity.toFixed(3),
+            "--dial-scale": presentation.scale.toFixed(3),
           } as CSSProperties;
           return <button
             key={item.id}
             type="button"
             data-quick-action={item.id}
-            tabIndex={open ? 0 : -1}
+            data-visible={presentation.visible ? "true" : "false"}
+            aria-hidden={!open || !presentation.visible}
+            tabIndex={open && presentation.visible ? 0 : -1}
             style={style}
             onClick={(event) => {
               if (suppressClickRef.current) {
